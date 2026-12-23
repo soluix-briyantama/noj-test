@@ -262,7 +262,7 @@ Timeout of a step is `options.timeoutMs` (1..=600000), else the test `timeoutMs`
 | `navigate` | none | absolute URL, scheme `http`, `https`, `file` or `about` | `timeoutMs`, `soft` |
 | `click`, `doubleClick`, `rightClick` | required | none | `timeoutMs`, `soft` |
 | `hover` | required | none | `timeoutMs`, `soft` |
-| `type` | required | text to type (never clears first) | `timeoutMs`, `soft` |
+| `type` | required | text to type (appends; `clear: true` replaces the field value) | `clear`, `timeoutMs`, `soft` |
 | `clear` | required | none | `timeoutMs`, `soft` |
 | `selectOption` | required | option value, else visible label | `timeoutMs`, `soft` |
 | `check`, `uncheck` | required | none | `timeoutMs`, `soft` |

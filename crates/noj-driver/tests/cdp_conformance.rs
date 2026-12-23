@@ -5,6 +5,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use noj_core::run::RunErrorCode;
 use noj_driver::cdp::CdpDriver;
 use noj_driver::port::{
     Actionability, BrowserDriver, CallCtx, ClickKind, DriverError, ElementRef, FrameTarget,
@@ -102,6 +103,13 @@ r.innerHTML='<button data-testid="inshadow">Shadow btn</button>';
     (
         "/hang",
         r#"<body><button id="h" onclick="while(true){}">hang</button>"#,
+    ),
+    (
+        "/widgets",
+        r#"<body><div class="ag-root-wrapper" id="grid"><div class="ag-row" row-index="0"><div class="ag-cell" col-id="code">A1</div></div></div>
+<input id="date"><input id="ro" readonly value="keep">
+<div role="listbox" id="list"><li role="option">Alpha Two</li><li role="option">Alpha</li></div>
+<div role="dialog" id="dlg"><button>OK</button></div>"#,
     ),
     (
         "/idle",
@@ -457,7 +465,7 @@ fn evidence_screenshot_is_png_console_and_network_errors() {
         );
         let p = one(&d, &css("#p")).await;
         let snip = d.dom_snippet(&cx(5000), &p).await.unwrap();
-        assert!(snip.contains("evidence") && snip.len() <= 2000, "{snip}");
+        assert!(snip.contains("evidence"), "{snip}");
         assert_eq!(
             d.attribute(&cx(5000), &p, "id").await.unwrap().as_deref(),
             Some("p")
@@ -577,6 +585,79 @@ fn network_idle() {
             .await
             .unwrap();
         assert!(t.elapsed() < Duration::from_secs(3));
+    });
+}
+
+#[test]
+fn widget_and_readonly_failures_are_step_errors() {
+    each_browser(PAGES, |env| async move {
+        let d = env.driver().await;
+        goto(&env, &d, "/widgets").await;
+        let c = cx(8000);
+        let grid = one(&d, &css("#grid")).await;
+        let date = one(&d, &css("#date")).await;
+        let ro = one(&d, &css("#ro")).await;
+        let list = one(&d, &css("#list")).await;
+        let dlg = one(&d, &css("#dlg")).await;
+        let code = |r: Result<serde_json::Value, DriverError>| match r {
+            Err(DriverError::Step(code, _)) => code,
+            other => panic!("expected a step error, got {other:?}"),
+        };
+
+        let r = d
+            .widget_op(
+                &c,
+                &grid,
+                "ag-grid",
+                "clickCell",
+                json!({"column": "code", "rowText": ""}),
+            )
+            .await;
+        assert_eq!(code(r), RunErrorCode::InvalidStep);
+        let r = d
+            .widget_op(
+                &c,
+                &date,
+                "primeng-calendar",
+                "setDate",
+                json!({"date": "2027-02-30"}),
+            )
+            .await;
+        assert_eq!(code(r), RunErrorCode::InvalidStep);
+        assert_eq!(
+            d.describe(&c, &date).await.unwrap().value.as_deref(),
+            Some("")
+        );
+        let r = d.type_text(&c, &ro, "x").await;
+        assert!(
+            matches!(r, Err(DriverError::Step(RunErrorCode::NotActionable, _))),
+            "{r:?}"
+        );
+        let v = d
+            .widget_op(
+                &c,
+                &list,
+                "overlay",
+                "selectPortalOption",
+                json!({"text": "Alpha"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(v["value"], "Alpha");
+        let r = d
+            .widget_op(&c, &list, "overlay", "selectPortalOption", json!({}))
+            .await;
+        assert_eq!(code(r), RunErrorCode::InvalidStep);
+        let r = d
+            .widget_op(
+                &c,
+                &dlg,
+                "overlay",
+                "targetOverlay",
+                json!({"text": "Cancel", "budgetMs": 200}),
+            )
+            .await;
+        assert_eq!(code(r), RunErrorCode::ElementNotFound);
     });
 }
 

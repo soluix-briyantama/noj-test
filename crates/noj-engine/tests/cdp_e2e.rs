@@ -101,7 +101,8 @@ fn engine_runs_a_test_through_cdp() {
             "name": "e2e",
             "steps": [
                 {"id": "s1", "action": "navigate", "value": env.a("/form")},
-                {"id": "s2", "action": "type", "target": sel("#name"), "value": "Ada"},
+                {"id": "s2", "action": "type", "target": sel("#name"), "value": "Bob"},
+                {"id": "s2b", "action": "type", "target": sel("#name"), "value": "Ada", "options": {"clear": true}},
                 {"id": "s3", "action": "click", "target": sel("#go")},
                 {"id": "s4", "action": "assert", "target": sel("#out"), "value": "Hello Ada", "options": {"check": "textEquals"}},
                 {"id": "s5", "action": "storeValue", "target": sel("#out"), "value": "greeting"},
@@ -159,12 +160,12 @@ fn engine_runs_a_test_through_cdp() {
                 }
             })
             .collect();
-        assert_eq!(results.len(), 6, "{results:#?}");
+        assert_eq!(results.len(), 7, "{results:#?}");
         assert!(
             results.iter().all(|r| r.status == StepStatus::Passed),
             "{results:#?}"
         );
-        let shot = results[5]
+        let shot = results[6]
             .evidence
             .as_ref()
             .and_then(|e| e.screenshot_png_base64.as_ref());

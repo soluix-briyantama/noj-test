@@ -13,8 +13,9 @@ use crate::port::{
 };
 use crate::recorder::RawEvent;
 use async_trait::async_trait;
-use noj_core::run::{ConsoleEntry, NetworkFailure, NetworkRequestEntry};
+use noj_core::run::{ConsoleEntry, NetworkFailure, NetworkRequestEntry, RunErrorCode};
 use noj_core::testcase::Locator;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -630,6 +631,11 @@ fn place(ev: &mut RawEvent, tab: usize, path: Vec<Locator>) {
             tab_index,
             ..
         }
+        | RawEvent::FocusClick {
+            frame_path,
+            tab_index,
+            ..
+        }
         | RawEvent::DoubleClick {
             frame_path,
             tab_index,
@@ -1161,7 +1167,7 @@ impl Inner {
         Ok(v)
     }
 
-    /// Agent call whose `{error}` replies are protocol failures.
+    /// Agent call whose `{error}` replies fail: with a `code` as that step error, else as protocol.
     async fn agent_ok(
         &self,
         b: &Budget,
@@ -1170,7 +1176,15 @@ impl Inner {
     ) -> Result<Value, DriverError> {
         let v = self.agent(b, func, args).await?;
         match str_of(&v, "error") {
-            Some(e) => Err(DriverError::Protocol(e.to_owned())),
+            Some(e) => Err(
+                match v
+                    .get("code")
+                    .and_then(|c| RunErrorCode::deserialize(c).ok())
+                {
+                    Some(code) => DriverError::Step(code, e.to_owned()),
+                    None => DriverError::Protocol(e.to_owned()),
+                },
+            ),
             None => Ok(v),
         }
     }
@@ -1231,6 +1245,36 @@ impl Inner {
         Ok((ox, oy))
     }
 
+    /// Replaces the basenames of a recorded upload with full paths; a name stays on any failure.
+    async fn full_paths(&self, b: &Budget, frame: &str, names: &mut [String]) {
+        let world = lock(&self.worlds)
+            .iter()
+            .find(|(k, _)| k.1 == frame)
+            .map(|(k, v)| (k.0.clone(), *v));
+        let Some((session, ctx)) = world else { return };
+        for (n, name) in names.iter_mut().enumerate() {
+            let params = json!({
+                "expression": format!("globalThis.__tl.recFile({n})"),
+                "contextId": ctx,
+            });
+            let Ok(r) = self
+                .raw(b, Some(&session), "Runtime.evaluate", params)
+                .await
+            else {
+                return;
+            };
+            let Some(object) = r.pointer("/result/objectId") else {
+                continue;
+            };
+            let params = json!({"objectId": object});
+            if let Ok(info) = self.raw(b, Some(&session), "DOM.getFileInfo", params).await {
+                if let Some(path) = str_of(&info, "path").filter(|p| !p.is_empty()) {
+                    path.clone_into(name);
+                }
+            }
+        }
+    }
+
     // ---------- events ----------
 
     fn on_event(self: &Arc<Self>, ev: CdpEvent) {
@@ -1287,7 +1331,16 @@ impl Inner {
                 }
             }
             "Page.javascriptDialogOpening" => {
+                let this = Arc::clone(self);
+                tokio::spawn(async move { this.answer_dialog(&session).await });
+            }
+            // Recorded on close, so the step carries the answer actually given.
+            "Page.javascriptDialogClosed" => {
                 if let Some(r) = lock(&self.recording).as_ref() {
+                    let accept = p["result"].as_bool().unwrap_or(false);
+                    let prompt_text = str_of(p, "userInput")
+                        .filter(|t| accept && !t.is_empty())
+                        .map(str::to_owned);
                     let tab_index = lock(&self.state)
                         .tabs
                         .iter()
@@ -1296,14 +1349,12 @@ impl Inner {
                     let _ = r.tx.send((
                         String::new(),
                         RawEvent::Dialog {
-                            accept: true,
-                            prompt_text: None,
+                            accept,
+                            prompt_text,
                             tab_index,
                         },
                     ));
                 }
-                let this = Arc::clone(self);
-                tokio::spawn(async move { this.answer_dialog(&session).await });
             }
             "Target.targetCreated" | "Target.targetInfoChanged" => {
                 let opened = {
@@ -1337,7 +1388,16 @@ impl Inner {
                         st.frames.clear();
                     }
                     lock(&self.children).remove(id);
+                    let gone = st.tabs.is_empty();
+                    drop(st);
+                    // Dropping the recording closes its channel: the recorder stops and keeps the draft.
+                    if gone {
+                        lock(&self.recording).take();
+                    }
                 }
+            }
+            "Noj.disconnected" => {
+                lock(&self.recording).take();
             }
             "Target.detachedFromTarget" => {
                 if let Some(s) = str_of(p, "sessionId") {
@@ -1465,12 +1525,15 @@ impl Inner {
         });
     }
 
-    /// Answers with the armed policy; an unarmed dialog is dismissed so the page never hangs,
-    /// except while recording, where it is accepted to match the recorded step.
+    /// Gives the armed answer; unarmed dialogs are dismissed, except while recording, where the
+    /// user answers in the browser.
     // ponytail: unarmed dialogs are dismissed; add an event-driven reactive handler if a flow needs it
     async fn answer_dialog(&self, session: &str) {
-        let recording = lock(&self.recording).is_some();
-        let (accept, text) = lock(&self.dialog).take().unwrap_or((recording, None));
+        let armed = lock(&self.dialog).take();
+        if armed.is_none() && lock(&self.recording).is_some() {
+            return;
+        }
+        let (accept, text) = armed.unwrap_or((false, None));
         let mut params = json!({"accept": accept});
         if let (Some(t), Some(o)) = (text, params.as_object_mut()) {
             o.insert("promptText".into(), Value::String(t));
@@ -2276,6 +2339,10 @@ impl BrowserDriver for CdpDriver {
             while let Some((frame, mut ev)) = raw_rx.recv().await {
                 if !frame.is_empty() {
                     let Some(i) = weak.upgrade() else { break };
+                    if let RawEvent::UploadFile { files, .. } = &mut ev {
+                        i.full_paths(&Budget::detached(EVENT_CALL), &frame, files)
+                            .await;
+                    }
                     let (tab, path) = i.locate(&Budget::detached(EVENT_CALL), &frame).await;
                     place(&mut ev, tab, path);
                 }

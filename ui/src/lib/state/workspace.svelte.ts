@@ -65,6 +65,17 @@ class WorkspaceState {
     });
   }
 
+  /** Re-scan scripts without `#run`, so no busy flash. */
+  async refreshTrust(): Promise<void> {
+    if (!this.info) return;
+    try {
+      const res = await ipc.workspaceTrustStatus();
+      if (this.info) this.info = { ...this.info, restricted: res.restricted, scriptLocations: res.scripts };
+    } catch (e) {
+      this.fail(e, 'Check workspace trust');
+    }
+  }
+
   async close(): Promise<void> {
     await this.#run('Close', async () => {
       await ipc.closeWorkspace();

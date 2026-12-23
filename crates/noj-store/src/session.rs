@@ -461,7 +461,8 @@ impl OpenWorkspace {
         elements::delete_element(&*self.deps.fs, &self.root, key)
     }
 
-    pub fn save_draft(&self, draft: crate::drafts::RecorderDraft) -> Result<(), StoreError> {
+    pub fn save_draft(&self, mut draft: crate::drafts::RecorderDraft) -> Result<(), StoreError> {
+        crate::drafts::import_uploads(self.canonical_root(), &mut draft.steps);
         let h = self
             .history
             .as_ref()

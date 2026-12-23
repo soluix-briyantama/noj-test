@@ -162,6 +162,107 @@ fn cli_suite_and_tag_selection_errors_are_not_skipped() {
     assert!(err.contains("broken"), "{err}");
 }
 
+// All of these stop before a browser is looked for.
+#[test]
+fn cli_suite_and_tag_preflight_exits_2() {
+    let (tmp, ws) = setup_workspace();
+    let root = tmp.path().to_str().unwrap();
+    let mut scr = Test::new(noj_store::new_test_id().unwrap(), "scr".into());
+    scr.tags = vec!["scr".into()];
+    scr.steps = vec![Step {
+        id: "s1".into(),
+        action: ActionKind::Script,
+        enabled: true,
+        target: None,
+        value: Some("log('hi')".into()),
+        options: None,
+        extra: Default::default(),
+    }];
+    std::fs::write(
+        tmp.path().join("tests/scr.yml"),
+        noj_store::to_yaml(&scr).unwrap(),
+    )
+    .unwrap();
+    for (name, tests) in [("sscr", vec!["scr"]), ("smiss", vec!["ghost", "hello"])] {
+        let mut suite = SuiteFile::new(name.into());
+        suite.tests = tests.into_iter().map(String::from).collect();
+        ws.save_suite(&suite).unwrap();
+    }
+    for (flag, arg, needle) in [
+        ("--suite", "sscr", "--allow-scripts"),
+        ("--tag", "scr", "--allow-scripts"),
+        ("--suite", "smiss", "ghost"),
+    ] {
+        let out = cli_bin().args(["run", root, flag, arg]).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{flag} {arg}: {err}");
+        assert!(err.contains(needle), "{flag} {arg}: {err}");
+    }
+}
+
+#[test]
+fn cli_validate_rejects_broken_refs_and_duplicate_ids() {
+    let (tmp, ws) = setup_workspace();
+    std::fs::create_dir_all(tmp.path().join("environments")).unwrap();
+    std::fs::write(tmp.path().join("environments/bad.yml"), "name: [").unwrap();
+    let mut suite = SuiteFile::new("broken".into());
+    suite.tests = vec!["ghost".into()];
+    suite.setup = Some("ghost2".into());
+    suite.environment = Some("nope".into());
+    suite.profile = Some("nope".into());
+    ws.save_suite(&suite).unwrap();
+    std::fs::copy(
+        tmp.path().join("tests/hello.yml"),
+        tmp.path().join("tests/copy.yml"),
+    )
+    .unwrap();
+    let nav = Step {
+        id: "s1".into(),
+        action: ActionKind::Navigate,
+        enabled: true,
+        target: None,
+        value: Some("about:blank".into()),
+        options: None,
+        extra: Default::default(),
+    };
+    let mut dup = Test::new(noj_store::new_test_id().unwrap(), "dup".into());
+    dup.steps = vec![nav.clone(), nav];
+    std::fs::write(
+        tmp.path().join("tests/dup.yml"),
+        noj_store::to_yaml(&dup).unwrap(),
+    )
+    .unwrap();
+
+    let out = cli_bin()
+        .args(["validate", tmp.path().to_str().unwrap()])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    for needle in [
+        "bad.yml",
+        "ghost",
+        "ghost2",
+        "environment 'nope'",
+        "profile 'nope'",
+        "duplicate test id",
+        "duplicate step id 's1'",
+    ] {
+        assert!(err.contains(needle), "missing {needle}: {err}");
+    }
+}
+
+#[test]
+fn record_video_without_ffmpeg_warns() {
+    let out = cli_bin()
+        .args(["run", "no-such-workspace", "--test", "t", "--record-video"])
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--record-video needs ffmpeg on PATH"), "{err}");
+}
+
 #[test]
 fn cli_validate_warns_but_passes_on_fixed_waits_and_data_columns() {
     let (tmp, _ws) = setup_workspace();

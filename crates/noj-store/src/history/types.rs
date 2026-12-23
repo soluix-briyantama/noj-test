@@ -58,7 +58,7 @@ pub struct RunRow {
     pub id: String,
     pub kind: String,
     pub target: String,
-    /// First `run_tests.test_name` of the run.
+    /// First `run_tests.test_name`; `None` for suite runs.
     pub title: Option<String>,
     pub launched_from: String,
     pub environment: Option<String>,

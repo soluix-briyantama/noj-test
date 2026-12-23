@@ -1045,6 +1045,9 @@ impl Engine {
             }
         }
 
+        // Before the script runs: it writes the DOM while running and may fail part-way.
+        self.guard_video().await;
+
         let timeout_ms = step
             .option_u32("timeoutMs")
             .map(u64::from)
@@ -1259,6 +1262,59 @@ mod tests {
         assert_eq!(
             engine.video_rel_path(),
             ".noj-test/artifacts/r-01ARZ3NDEKTSV4RRFFQ69G5FAV-2-video.mp4"
+        );
+    }
+
+    struct OneSecret;
+    impl noj_core::SecretStore for OneSecret {
+        fn get(
+            &self,
+            _: &noj_core::WorkspaceId,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<noj_core::Secret>, noj_core::SecretError> {
+            Ok(Some(noj_core::Secret::new("Zx9Qk7Vm2Lp4".into()).unwrap()))
+        }
+        fn set(
+            &self,
+            _: &noj_core::WorkspaceId,
+            _: &str,
+            _: &str,
+            _: &noj_core::Secret,
+        ) -> Result<(), noj_core::SecretError> {
+            Ok(())
+        }
+        fn delete(
+            &self,
+            _: &noj_core::WorkspaceId,
+            _: &str,
+            _: &str,
+        ) -> Result<(), noj_core::SecretError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn script_secrets_guard_video_before_the_script_runs() {
+        let driver = Arc::new(FakeDriver::new());
+        let (mut ports, mut req, obs) = setup(Vec::new(), driver.clone());
+        ports.secrets = Arc::new(OneSecret);
+        req.allow_scripts = true;
+        req.workspace_id =
+            Some(noj_core::WorkspaceId::parse("01ARZ3NDEKTSV4RRFFQ69G5FAV").unwrap());
+        let (_h, ctl) = channel();
+        let mut engine = Engine::new(ports, req, obs, ctl);
+        engine.video_guard = Some(0); // as if recording, without needing ffmpeg
+        let mut s = step("s1", ActionKind::Script, Some("assert(false,'boom')"), None);
+        s.options = Some(serde_json::Map::from_iter([(
+            "secrets".into(),
+            serde_json::json!(["pw"]),
+        )]));
+        assert!(engine.run_script_step(&s, &BTreeMap::new()).await.is_err());
+        let calls = driver.calls();
+        assert!(
+            calls.iter().any(|c| c == "set_video_guard Zx9Qk7Vm2Lp4"),
+            "{calls:?}"
         );
     }
 

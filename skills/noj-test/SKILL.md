@@ -61,7 +61,7 @@ Follow this loop whenever inspecting, authoring, or running tests in a Nodra wor
    - `1`: test or suite failed (assertion or step failure).
    - `2`: usage, config, validation, missing target/profile/env, or restricted `script` error.
    - `3`: browser launch/connection, WebDriver, infrastructure, cancelled run, or orphan-browser cleanup error.
-   - For `--test` runs, pass `--report-json <path>` and read the JSON report for step-level failure diagnostics. Note that `--report-html`, `--report-junit`, and `--report-json` apply to `--test` runs only (ignored on `--suite` / `--tag` runs).
+   - Pass `--report-json <path>` and read the JSON report for step-level failure diagnostics.
 
 ## Security & Runtime Rules
 

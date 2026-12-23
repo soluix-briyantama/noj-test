@@ -10,7 +10,7 @@ use noj_core::run::{
 use noj_core::testcase::ActionKind;
 use noj_core::{Clock, RunObserver, WorkspaceId};
 use noj_store::session::{Deps, OpenWorkspace};
-use noj_store::{LaunchedFrom, RunKind, RunMeta, StdFileSystem};
+use noj_store::{render_report, LaunchedFrom, ReportFormat, RunKind, RunMeta, StdFileSystem};
 use rusqlite::Connection;
 
 struct FixedClock;
@@ -354,6 +354,69 @@ fn retries_make_one_run_test_per_attempt() {
     assert_eq!(q::<String>(p, "SELECT status FROM runs"), "passed");
     let seqs: String = q(p, "SELECT group_concat(seq) FROM step_results");
     assert_eq!(seqs, "1,1");
+    let junit = render_report(&open_again(p).get_run(RUN).unwrap(), ReportFormat::Junit);
+    assert!(junit.contains(r#"tests="1" failures="0""#), "{junit}");
+    assert!(!junit.contains("<failure"), "{junit}");
+}
+
+fn failed_with_nope(seq: u32) -> StepResult {
+    let mut s = step(seq, StepStatus::Failed);
+    s.error = Some(RunError {
+        code: RunErrorCode::ElementNotFound,
+        message: "nope".into(),
+        expected: None,
+        actual: None,
+    });
+    s
+}
+
+#[test]
+fn element_step_screenshot_links_to_its_own_step() {
+    let t = tempfile::tempdir().unwrap();
+    let mut s = failed_with_nope(2);
+    s.element_key = Some("login.btn".into());
+    s.evidence = Some(Evidence {
+        screenshot_png_base64: Some(BASE64_STANDARD.encode(b"\x89PNG\r\n\x1a\nx")),
+        ..Evidence::default()
+    });
+    record(
+        t.path(),
+        vec![
+            started(RUN),
+            RunEvent::StepFinished {
+                result: step(1, StepStatus::Passed),
+            },
+            RunEvent::StepFinished { result: s },
+            finished(RunStatus::Failed, None),
+        ],
+    );
+    let p = t.path();
+    assert_eq!(
+        q::<i64>(
+            p,
+            "SELECT s.seq FROM artifacts a JOIN step_results s ON s.id=a.step_result_id"
+        ),
+        2
+    );
+    assert_eq!(q::<String>(p, "SELECT error FROM run_tests"), "nope");
+    assert_eq!(q::<String>(p, "SELECT error FROM runs"), "nope");
+}
+
+#[test]
+fn suite_run_error_comes_from_failed_step() {
+    let t = tempfile::tempdir().unwrap();
+    let ws = open(t.path());
+    let mut m = meta();
+    m.kind = RunKind::Suite;
+    let suite = ws.start_suite_recording(m).unwrap().unwrap();
+    let a = suite.test("test", 1, "01JF3Q8Y2K7M5N9R4T6V8W0TST").unwrap();
+    a.on_event(started(RUN));
+    a.on_event(RunEvent::StepFinished {
+        result: failed_with_nope(1),
+    });
+    a.on_event(finished(RunStatus::Failed, None));
+    suite.finish(RunStatus::Failed, &[]).unwrap();
+    assert_eq!(q::<String>(t.path(), "SELECT error FROM runs"), "nope");
 }
 
 #[test]

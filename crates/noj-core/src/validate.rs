@@ -103,15 +103,31 @@ fn issue(step: &Step, code: IssueCode, message: String) -> ValidationIssue {
     }
 }
 
+/// Why a download assert's options are unusable: a wrong type would silently skip the check.
+pub fn download_option_error(step: &Step) -> Option<&'static str> {
+    let has = |k| step.options.as_ref().is_some_and(|o| o.contains_key(k));
+    if has("minBytes") && step.option_u32("minBytes").is_none() {
+        return Some("options.minBytes must be a whole number of bytes, 0 or more");
+    }
+    if has("filenameContains") && step.option_str("filenameContains").is_none() {
+        return Some("options.filenameContains must be text");
+    }
+    None
+}
+
 fn option_issues(step: &Step, issues: &mut Vec<ValidationIssue>) {
     match step.action {
-        // `download` is run by the step executor, not by `AssertCheck`.
+        ActionKind::Assert if step.option_str("check") == Some("download") => {
+            if let Some(m) = download_option_error(step) {
+                issues.push(issue(step, IssueCode::InvalidOption, m.into()));
+            }
+        }
+        // `download` (handled above) is run by the step executor, not by `AssertCheck`.
         ActionKind::Assert
-            if step.option_str("check") != Some("download")
-                && step
-                    .option_str("check")
-                    .and_then(AssertCheck::from_name)
-                    .is_none() =>
+            if step
+                .option_str("check")
+                .and_then(AssertCheck::from_name)
+                .is_none() =>
         {
             let names: Vec<_> = AssertCheck::ALL.iter().map(|c| c.name()).collect();
             issues.push(issue(
@@ -224,6 +240,11 @@ pub fn validate_test(test: &Test, ctx: &ValidationContext) -> Vec<ValidationIssu
                 }
             }
         }
+        if step.action == ActionKind::Widget {
+            if let Some(n) = step.option_str("storeAs") {
+                known.insert(n.to_owned());
+            }
+        }
         if step.action == ActionKind::StoreValue {
             let n = step.value.as_deref().unwrap_or("").trim();
             if n.is_empty() {
@@ -327,6 +348,45 @@ mod tests {
     }
     fn codes(i: &[ValidationIssue]) -> Vec<IssueCode> {
         i.iter().map(|x| x.code).collect()
+    }
+
+    #[test]
+    fn download_options_must_be_typed() {
+        let check = |o: &str| {
+            let mut s = step("s1", ActionKind::Assert, None);
+            s.options = opts(o);
+            codes(&validate_test(&test(vec![s]), &vars(&[])))
+        };
+        assert_eq!(
+            check(r#"{"check":"download","minBytes":"1000"}"#),
+            [IssueCode::InvalidOption]
+        );
+        assert_eq!(
+            check(r#"{"check":"download","filenameContains":12345}"#),
+            [IssueCode::InvalidOption]
+        );
+        assert_eq!(check(r#"{"check":"download","minBytes":10}"#), []);
+    }
+
+    #[test]
+    fn widget_store_as_defines_variable() {
+        let target = Some(Target {
+            element: Some("grid".into()),
+            locators: None,
+            extra: Extra::new(),
+        });
+        let mut w = step("s1", ActionKind::Widget, None);
+        w.options = opts(r#"{"storeAs":"x"}"#);
+        w.target = target.clone();
+        let mut t = step("s2", ActionKind::Type, Some("{{x}}"));
+        t.target = target;
+        let ok = test(vec![w.clone(), t.clone()]);
+        assert_eq!(codes(&validate_test(&ok, &vars(&[]))), []);
+        let swapped = test(vec![t, w]);
+        assert_eq!(
+            codes(&validate_test(&swapped, &vars(&[]))),
+            [IssueCode::UnknownVariable]
+        );
     }
 
     #[test]

@@ -157,6 +157,13 @@ test('disabled and invalid steps are marked in text', () => {
   expect(document.querySelector('.step-status')!.textContent).toContain('Step 2: Missing target.');
 });
 
+test('fragile locator is a warning, not invalid', () => {
+  show({ steps: mk(3), issues: [{ stepId: 's2', code: 'FRAGILE_LOCATOR', message: 'Fragile.' }] });
+  expect(rows()[1]!.textContent).toContain('Warning');
+  expect(rows()[1]!.textContent).not.toContain('Invalid');
+  expect(rows()[1]!.getAttribute('aria-invalid')).toBeNull();
+});
+
 test('1000 steps virtualize', async () => {
   show({ steps: mk(1000) });
   expect(document.querySelector('table')!.getAttribute('aria-rowcount')).toBe('1001');

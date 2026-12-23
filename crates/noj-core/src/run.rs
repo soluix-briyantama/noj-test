@@ -306,6 +306,9 @@ pub enum DriverError {
     NotActionable(String),
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// A failure the page agent classified; `Display` is its message.
+    #[error("{1}")]
+    Step(RunErrorCode, String),
     #[error("the browser closed")]
     BrowserGone,
     #[error("protocol error: {0}")]

@@ -133,7 +133,7 @@ pub fn kill_all() -> usize {
     for pid in entries.keys() {
         kill_pid_tree(*pid);
     }
-    // The detached cleanup thread dies with the process, so remove temp dirs here.
+    // Draining the registry skips no `Drop`, but the process may exit first: remove temp dirs here.
     // Files stay locked until the trees die: bounded retries, 3 s across all dirs.
     let start = Instant::now();
     for dir in entries.values().flatten() {
@@ -196,23 +196,19 @@ impl ProfileDir {
         }
     }
 
-    /// Temp dirs are removed by a detached retry loop: the browser tree may
-    /// still hold files for a moment after the kill.
+    /// Temp dirs are removed before returning (a detached thread would die with
+    /// the CLI), retrying while the browser tree still holds files.
     fn release(self) {
         let Self::Temp(t) = self else { return };
         let path = t.keep();
-        let _ = std::thread::Builder::new()
-            .name("noj-test-profile-cleanup".to_owned())
-            .spawn(move || {
-                let start = Instant::now();
-                while path.exists() && start.elapsed() < Duration::from_secs(10) {
-                    if std::fs::remove_dir_all(&path).is_ok() {
-                        break;
-                    }
-                    // Retry pause: the browser may still hold file locks.
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            });
+        let start = Instant::now();
+        while path.exists() && start.elapsed() < Duration::from_secs(10) {
+            if std::fs::remove_dir_all(&path).is_ok() {
+                break;
+            }
+            // Retry pause: the browser may still hold file locks.
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 }
 
@@ -433,7 +429,7 @@ impl BrowserProcess {
         &self.endpoint
     }
 
-    /// Kills the tree, waits up to 800 ms and schedules profile cleanup.
+    /// Kills the tree, waits up to 800 ms and removes the temp profile.
     pub async fn shutdown(self) {
         // The kill path blocks briefly (taskkill, reap polling).
         let _ = tokio::task::spawn_blocking(move || drop(self)).await;
@@ -445,10 +441,9 @@ impl BrowserProcess {
         };
         #[cfg(windows)]
         {
-            // Dropping the job kills the tree; without one, sweep by pid.
-            if self.job.take().is_none() {
-                kill_pid_tree(self.pid);
-            }
+            // Sweep by pid too: children spawned before the job assignment are outside the job.
+            kill_pid_tree(self.pid);
+            self.job.take();
         }
         #[cfg(unix)]
         kill_pid_tree(self.pid);
@@ -528,6 +523,15 @@ mod tests {
             .stdout(Stdio::null())
             .spawn();
         c.unwrap()
+    }
+
+    #[test]
+    fn release_removes_temp_profile_before_returning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = prepare_dir(&Profile::default(), &env_in(tmp.path())).unwrap();
+        let p = d.path().to_path_buf();
+        d.release();
+        assert!(!p.exists());
     }
 
     #[test]

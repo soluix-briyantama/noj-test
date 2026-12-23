@@ -1,5 +1,7 @@
 //! Recorder draft persistence in SQLite (`recorder_drafts`, E05-S06).
-use noj_core::testcase::Step;
+use std::path::Path;
+
+use noj_core::testcase::{ActionKind, Step};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::StoreError;
@@ -10,6 +12,62 @@ pub struct RecorderDraft {
     pub created_at: String,
     pub start_url: String,
     pub steps: Vec<Step>,
+}
+
+/// Copies recorded uploads that live outside the workspace into `data/uploads/` and stores
+/// workspace-relative paths, the only ones replay accepts. `root` must be canonical.
+pub(crate) fn import_uploads(root: &Path, steps: &mut [Step]) {
+    for step in steps
+        .iter_mut()
+        .filter(|s| s.action == ActionKind::UploadFile)
+    {
+        if let Some(value) = &step.value {
+            let files: Vec<String> = value.split('|').map(|f| import_upload(root, f)).collect();
+            step.value = Some(files.join("|"));
+        }
+    }
+}
+
+/// Relative paths are unchanged; a file that cannot be copied keeps only its name.
+fn import_upload(root: &Path, file: &str) -> String {
+    let src = Path::new(file);
+    if !src.is_absolute() {
+        return file.to_owned();
+    }
+    let name = src
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    if let Ok(canonical) = std::fs::canonicalize(src) {
+        if let Ok(inside) = canonical.strip_prefix(root) {
+            return inside.to_string_lossy().replace('\\', "/");
+        }
+    }
+    copy_upload(&root.join("data").join("uploads"), src, &name)
+        .map_or(name, |dest| format!("data/uploads/{dest}"))
+}
+
+/// Copies `src` to the first of `name`, `stem-2.ext`, ... that is free or already holds its bytes.
+fn copy_upload(dir: &Path, src: &Path, name: &str) -> std::io::Result<String> {
+    let bytes = std::fs::read(src)?;
+    std::fs::create_dir_all(dir)?;
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => name.split_at(i),
+        _ => (name, ""),
+    };
+    let mut dest = name.to_owned();
+    let mut n = 1u32;
+    loop {
+        let path = dir.join(&dest);
+        if !path.exists() {
+            std::fs::write(path, &bytes)?;
+            return Ok(dest);
+        }
+        if std::fs::read(path)? == bytes {
+            return Ok(dest);
+        }
+        n += 1;
+        dest = format!("{stem}-{n}{ext}");
+    }
 }
 
 pub fn save_draft(conn: &Connection, draft: &RecorderDraft) -> Result<(), StoreError> {
@@ -107,7 +165,35 @@ pub fn delete_draft(conn: &Connection, id: &str) -> Result<(), StoreError> {
 mod tests {
     use super::*;
     use crate::history::migrations::{apply, MIGRATIONS};
-    use noj_core::testcase::ActionKind;
+
+    #[test]
+    fn upload_outside_workspace_is_copied_into_data_uploads() {
+        let ws = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(ws.path()).unwrap();
+        let src = other.path().join("up ü.txt");
+        let import = || {
+            let mut steps = vec![Step {
+                id: "s1".into(),
+                action: ActionKind::UploadFile,
+                target: None,
+                value: Some(src.to_string_lossy().into_owned()),
+                options: None,
+                enabled: true,
+                extra: Default::default(),
+            }];
+            import_uploads(&root, &mut steps);
+            steps.pop().unwrap().value.unwrap()
+        };
+        std::fs::write(&src, "one").unwrap();
+        assert_eq!(import(), "data/uploads/up ü.txt");
+        assert_eq!(
+            std::fs::read(root.join("data/uploads/up ü.txt")).unwrap(),
+            b"one"
+        );
+        std::fs::write(&src, "two").unwrap();
+        assert_eq!(import(), "data/uploads/up ü-2.txt");
+    }
 
     #[test]
     fn roundtrips_recorder_drafts_in_sqlite() {

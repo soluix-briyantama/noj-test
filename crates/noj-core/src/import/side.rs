@@ -200,7 +200,7 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     action: ActionKind::Type,
                     target: parse_side_target(&cmd.target),
                     value: Some(cmd.value),
-                    options: None,
+                    options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                     enabled: true,
                     extra: Default::default(),
                 }),
@@ -366,6 +366,7 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
             rel = format!("tests/{stem}-{n}.yml");
             n += 1;
         }
+        super::warn_unrunnable(&test, &mut report.warnings);
         report.tests.push((rel, test));
     }
 
@@ -393,6 +394,31 @@ mod tests {
             let loc = &target.locators.as_ref().unwrap()[0];
             assert_eq!(loc.extra.get("value").and_then(Value::as_str), Some(want));
         }
+    }
+
+    #[test]
+    fn reserved_windows_names_are_renamed() {
+        let tests = ["CON", "nul", "Com1", "lpt9", "com0", "console"]
+            .map(|n| json!({"name": n, "commands": []}));
+        let rep = parse_side_json(&json!({ "tests": tests }).to_string()).unwrap();
+        let rels: Vec<&str> = rep.tests.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            rels,
+            [
+                "tests/con-test.yml",
+                "tests/nul-test.yml",
+                "tests/com1-test.yml",
+                "tests/lpt9-test.yml",
+                "tests/com0.yml",
+                "tests/console.yml"
+            ]
+        );
+    }
+
+    #[test]
+    fn blank_commands_warn() {
+        let rep = parse_side_json(r#"{"tests":[{"name":"a","commands":[{}]}]}"#).unwrap();
+        assert_eq!(rep.warnings, ["Test 'a' has no importable steps."]);
     }
 
     #[test]

@@ -70,6 +70,13 @@ test('attempt headings; Enter selects a step', () => {
   expect(document.body.textContent).toContain('first (TIMEOUT)');
 });
 
+test('suite run headings use test names', () => {
+  const d = detail('passed', [{ ...rt('t1', 1, 'passed', [step(1)]), testName: 'alpha' }, { ...rt('t2', 1, 'passed', [step(1)]), testName: 'beta' }]);
+  show({ ...d, run: { ...d.run, kind: 'suite', title: null, target: 'smoke' } });
+  expect(document.querySelector('h2')?.textContent).toBe('Run: smoke');
+  expect([...document.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['alpha', 'beta']);
+});
+
 test('running notice, cancelled text, back', () => {
   show(detail('running', []));
   expect(document.body.textContent).toContain('This run is still running.');

@@ -56,6 +56,8 @@ pub struct RecorderService {
     active_tab: usize,
     /// Tracks the last step if it is a coalescable `Type` step (`(step_id, target_key, is_password)`).
     last_type: Option<(String, String, bool)>,
+    /// The last field click, `(step_id, target_key)`, dropped if typing follows.
+    focus_click: Option<(String, String)>,
 }
 
 impl RecorderService {
@@ -70,6 +72,16 @@ impl RecorderService {
             active_frame: Vec::new(),
             active_tab: 0,
             last_type: None,
+            focus_click: None,
+        }
+    }
+
+    /// Typing replaces the click that focused the same field.
+    fn drop_focus_click(&mut self, key: &str, out: &mut Vec<RecorderEvent>) {
+        if let Some((id, k)) = self.focus_click.take() {
+            if k == key && self.steps.pop_if(|s| s.id == id).is_some() {
+                out.push(RecorderEvent::StepRemoved { step_id: id });
+            }
         }
     }
 
@@ -222,6 +234,28 @@ impl RecorderService {
                 self.steps.push(step.clone());
                 out.push(RecorderEvent::StepAdded { step });
             }
+            RawEvent::FocusClick {
+                candidates,
+                frame_path,
+                tab_index,
+            } => {
+                self.ensure_context(&frame_path, tab_index, &mut out);
+                // `last_type` stays: a re-click mid-typing must still coalesce.
+                let target = self.pick_target(candidates);
+                let key = Self::target_key(&target, &frame_path, tab_index);
+                let step = Step {
+                    id: self.alloc_id(),
+                    action: ActionKind::Click,
+                    target,
+                    value: None,
+                    options: None,
+                    enabled: true,
+                    extra: Default::default(),
+                };
+                self.focus_click = Some((step.id.clone(), key));
+                self.steps.push(step.clone());
+                out.push(RecorderEvent::StepAdded { step });
+            }
             RawEvent::DoubleClick {
                 candidates,
                 frame_path,
@@ -251,6 +285,7 @@ impl RecorderService {
                 let target = self.pick_target(candidates);
                 let key = Self::target_key(&target, &frame_path, tab_index);
                 let safe_val = self.masker.mask_str(&value);
+                self.drop_focus_click(&key, &mut out);
                 if let Some((last_id, last_key, false)) = &self.last_type {
                     if *last_key == key {
                         if let Some(last_step) = self.steps.last_mut().filter(|s| s.id == *last_id)
@@ -269,7 +304,7 @@ impl RecorderService {
                     action: ActionKind::Type,
                     target,
                     value: Some(safe_val),
-                    options: None,
+                    options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                     enabled: true,
                     extra: Default::default(),
                 };
@@ -287,6 +322,7 @@ impl RecorderService {
                 let target = self.pick_target(candidates);
                 let key = Self::target_key(&target, &frame_path, tab_index);
                 let clean_name = sanitize_secret_name(&suggested_name);
+                self.drop_focus_click(&key, &mut out);
                 if let Some((last_id, last_key, true)) = &self.last_type {
                     if *last_key == key && self.steps.last().is_some_and(|s| s.id == *last_id) {
                         // Already emitted placeholder step for this password field; coalesce.
@@ -299,7 +335,7 @@ impl RecorderService {
                     action: ActionKind::Type,
                     target,
                     value: Some(format!("{{{{{clean_name}}}}}")),
-                    options: None,
+                    options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                     enabled: true,
                     extra: Default::default(),
                 };
@@ -677,6 +713,63 @@ mod tests {
         assert!(p2.is_empty());
         assert_eq!(svc.steps().len(), 2);
         assert_eq!(svc.steps()[1].value.as_deref(), Some("{{admin_password}}"));
+    }
+
+    #[test]
+    fn focus_click_survives_only_without_typing() {
+        let mut svc = RecorderService::new(String::new(), vec![], Arc::new(Masker::new()));
+        let focus = || RawEvent::FocusClick {
+            candidates: cand_css("#pw"),
+            frame_path: vec![],
+            tab_index: 0,
+        };
+        svc.handle_raw(focus());
+        svc.handle_raw(RawEvent::PasswordInput {
+            candidates: cand_css("#pw"),
+            suggested_name: "pw".into(),
+            frame_path: vec![],
+            tab_index: 0,
+        });
+        let actions = |s: &RecorderService| s.steps().iter().map(|s| s.action).collect::<Vec<_>>();
+        assert_eq!(actions(&svc), [ActionKind::Type]);
+        svc.handle_raw(focus());
+        svc.handle_raw(RawEvent::Key {
+            key: "Enter".into(),
+            control: false,
+            shift: false,
+            alt: false,
+            meta: false,
+            frame_path: vec![],
+            tab_index: 0,
+        });
+        assert_eq!(
+            actions(&svc),
+            [ActionKind::Type, ActionKind::Click, ActionKind::PressKey]
+        );
+    }
+
+    #[test]
+    fn recorded_type_replaces_the_field() {
+        let mut svc = RecorderService::new(String::new(), vec![], Arc::new(Masker::new()));
+        let input = |value: &str| RawEvent::Input {
+            candidates: cand_css("#note"),
+            value: value.into(),
+            frame_path: vec![],
+            tab_index: 0,
+        };
+        svc.handle_raw(input("abc"));
+        svc.handle_raw(RawEvent::Click {
+            candidates: cand_css("#other"),
+            frame_path: vec![],
+            tab_index: 0,
+            widget: None,
+        });
+        svc.handle_raw(input("abcdef"));
+        let s = svc.steps();
+        assert_eq!(s.len(), 3);
+        assert_eq!(s[0].option_bool("clear"), Some(true));
+        assert_eq!(s[2].option_bool("clear"), Some(true));
+        assert_eq!(s[2].value.as_deref(), Some("abcdef"));
     }
 
     #[test]

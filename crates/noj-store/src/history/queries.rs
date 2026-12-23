@@ -15,7 +15,7 @@ const STATUSES: [&str; 5] = ["running", "passed", "failed", "errored", "cancelle
 const ARTIFACT_DIR: &str = ".noj-test/artifacts";
 
 const RUN_COLS: &str = "r.id, r.kind, r.target, \
-    (SELECT t.test_name FROM run_tests t WHERE t.run_id = r.id ORDER BY t.started_at, t.attempt LIMIT 1), \
+    CASE WHEN r.kind = 'test' THEN (SELECT t.test_name FROM run_tests t WHERE t.run_id = r.id ORDER BY t.started_at, t.attempt LIMIT 1) END, \
     r.launched_from, r.environment, r.profile, r.status, r.error, r.app_version, r.browser_name, \
     r.browser_version, r.started_at, r.finished_at, \
     CASE WHEN r.finished_at IS NULL THEN NULL ELSE CAST(round((unixepoch(r.finished_at, 'subsec') - unixepoch(r.started_at, 'subsec')) * 1000) AS INTEGER) END";

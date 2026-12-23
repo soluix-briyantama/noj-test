@@ -144,6 +144,7 @@ fn filters_alone_and_combined() {
     seed(&w, &rid(4), "test", "a.yml", "running", None, &ts(4), None);
     seed_test(&w, &rid(11), &rid(1), "tests/a.yml", "A", 1, &ts(1));
     seed_test(&w, &rid(12), &rid(2), "tests/b.yml", "B", 1, &ts(2));
+    seed_test(&w, &rid(13), &rid(3), "tests/s.yml", "S", 1, &ts(3));
     seed_test(&w, &rid(14), &rid(4), "tests/a.yml", "A", 1, &ts(4));
 
     assert_eq!(ids(&w, &filter()), [rid(4), rid(3), rid(2), rid(1)]);
@@ -185,6 +186,7 @@ fn filters_alone_and_combined() {
     );
     let page = w.list_history(&filter(), None, 10).unwrap();
     assert_eq!(page.runs[0].title.as_deref(), Some("A"));
+    assert_eq!(page.runs[1].title, None);
     assert_eq!(page.runs[0].duration_ms, None);
     assert_eq!(page.runs[1].duration_ms, Some(0));
 }

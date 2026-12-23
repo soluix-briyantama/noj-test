@@ -57,7 +57,12 @@ document.getElementById('day').onclick = () => {
 <input type="checkbox" id="chk">
 <input type="file" id="f">
 <input type="submit" id="go" value="Go">
+<button id="cf" type="button" onclick="confirm('sure?')">cf</button>
 </form><p id="echo">token tok-123</p><p id="split">tok-<b>123</b></p>"#,
+    ),
+    (
+        "/trans",
+        r#"<body><style>*{transition:all 4s}</style><input id="t">"#,
     ),
 ];
 
@@ -292,6 +297,56 @@ fn icon_only_multi_date_picker_records_a_single_set_date() {
                 .count(),
             1
         );
+        assert_eq!(got.len(), 1, "{got:?}");
+    });
+}
+
+#[test]
+fn closing_the_browser_ends_the_recording() {
+    each_browser(PAGES, |env| async move {
+        let d = env.driver().await;
+        d.navigate(&cx(30_000), &env.a("/rec")).await.unwrap();
+        let mut rx = d.start_recording(&cx(8000)).await.unwrap();
+        env.browser.kill();
+        let end = tokio::time::timeout(Duration::from_secs(5), async {
+            while rx.recv().await.is_some() {}
+        })
+        .await;
+        assert!(end.is_ok(), "recording outlived the browser");
+    });
+}
+
+#[test]
+fn recorded_dialog_reports_the_actual_answer() {
+    each_browser(PAGES, |env| async move {
+        let d = env.driver().await;
+        d.navigate(&cx(30_000), &env.a("/rec")).await.unwrap();
+        let c = cx(8000);
+        let mut rx = d.start_recording(&c).await.unwrap();
+        // Stands in for the user, who answers in the browser while recording.
+        d.arm_dialog(&c, false, None).await.unwrap();
+        let button = one(&d, &css("#cf")).await;
+        d.click(&c, &button, ClickKind::Single).await.unwrap();
+        let got = drain(&mut rx).await;
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0]["type"], "click", "{got:?}");
+        assert_eq!(got[1]["type"], "dialog", "{got:?}");
+        assert_eq!(got[1]["accept"], false, "{got:?}");
+    });
+}
+
+#[test]
+fn video_guard_disables_css_transitions() {
+    each_browser(PAGES, |env| async move {
+        let d = env.driver().await;
+        d.navigate(&cx(30_000), &env.a("/trans")).await.unwrap();
+        let c = cx(8000);
+        d.set_video_guard(&c, &["s3cr3t".to_owned()]).await.unwrap();
+        let input = one(&d, &css("#t")).await;
+        d.type_text(&c, &input, "s3cr3t").await.unwrap();
+        let style = d.attribute(&c, &input, "style").await.unwrap().unwrap();
+        assert!(style.contains("opacity(0)"), "{style}");
+        assert!(style.contains("transition: none"), "{style}");
     });
 }
 

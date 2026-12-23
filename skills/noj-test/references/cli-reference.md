@@ -38,9 +38,9 @@ Runs a single test, a named suite, or all tests matching a tag expression.
 | `--var` | `KEY=VALUE` | — | CLI variable override (repeatable; highest precedence) |
 | `--record-video` | *(flag)* | `false` | Record video on failure via local `ffmpeg`. Secrets are hidden in the video; if one cannot be hidden, no video is saved |
 | `--allow-scripts` | *(flag)* | `false` | Allow executing sandboxed QuickJS `script` steps (SEC-57); without it, tests containing `script` steps fail fast with exit `2` |
-| `--report-html` | `PATH` | — | Export HTML report to `PATH` (**`--test` runs only**) |
-| `--report-junit` | `PATH` | — | Export JUnit XML report to `PATH` (**`--test` runs only**) |
-| `--report-json` | `PATH` | — | Export JSON report to `PATH` (**`--test` runs only**) |
+| `--report-html` | `PATH` | — | Export HTML report to `PATH` |
+| `--report-junit` | `PATH` | — | Export JUnit XML report to `PATH` |
+| `--report-json` | `PATH` | — | Export JSON report to `PATH` |
 | `--verbose` | *(flag)* | `false` | Print step start, per-step status/duration, and finish events to `stderr` |
 
 With `--tag`, a test file that cannot be loaded stops the run with exit `2`; it is not skipped. Run `validate` first.
@@ -65,4 +65,4 @@ With `--tag`, a test file that cannot be loaded stops the run with exit `2`; it 
 
 - **`stdout`**: structured listings (`list`) and validation success summary (`validate`).
 - **`stderr`**: all `error:` and `warning:` diagnostics, plus `--verbose` step progress (`[start]`, `  [Status] #seq step_id (Action) Nms`, `[done]`).
-- **Reports**: `--report-html`, `--report-junit`, and `--report-json` export from the recorded run in `.noj-test/` after a `--test` run completes. They are not emitted for `--suite` or `--tag` runs.
+- **Reports**: `--report-html`, `--report-junit`, and `--report-json` export from the recorded run in `.noj-test/` after any run (`--test`, `--suite`, `--tag`). JUnit lists only the last attempt of a retried test.

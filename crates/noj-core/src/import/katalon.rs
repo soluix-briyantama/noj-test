@@ -143,15 +143,20 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
         let Some(after_webui) = line.strip_prefix("WebUI.") else {
             continue;
         };
-        let Some(open_paren) = after_webui.find('(') else {
+        let call = after_webui.trim_end_matches(';').trim_end();
+        let Some((cmd, args_str)) = call.strip_suffix(')').and_then(|c| c.split_once('(')) else {
+            let cmd = after_webui.split('(').next().unwrap_or_default().trim();
+            report.unmapped.push(UnmappedItem {
+                test_name: test_name.clone(),
+                index: line_idx as u32,
+                command: format!("WebUI.{cmd}"),
+                target: String::new(),
+                reason: "Incomplete call: no closing ')' at the end of the line".to_owned(),
+            });
             continue;
         };
-        let cmd = after_webui[..open_paren].trim();
-        let args_str = after_webui[open_paren + 1..]
-            .trim()
-            .trim_end_matches(';')
-            .trim_end_matches(')');
-        let args = split_args(args_str);
+        let cmd = cmd.trim();
+        let args = split_args(args_str.trim());
         let arg0 = args.first().map(String::as_str).unwrap_or("");
         let arg1 = args.get(1).map(String::as_str).unwrap_or("");
 
@@ -202,7 +207,7 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 action: ActionKind::Type,
                 target: target_from_katalon_arg(arg0),
                 value: Some(unquote(arg1)),
-                options: None,
+                options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                 enabled: true,
                 extra: Default::default(),
             }),
@@ -216,7 +221,7 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                     action: ActionKind::Type,
                     target: target_from_katalon_arg(arg0),
                     value: Some("{{secret_placeholder}}".into()),
-                    options: None,
+                    options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                     enabled: true,
                     extra: Default::default(),
                 })
@@ -365,6 +370,7 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
         }
     }
 
+    super::warn_unrunnable(&test, &mut report.warnings);
     let rel = format!("tests/{}.yml", slugify_name(&test_name));
     report.tests.push((rel, test));
     report
@@ -396,5 +402,24 @@ mod tests {
         assert_eq!(rep.warnings.len(), 1);
         assert_eq!(rep.unmapped.len(), 1);
         assert_eq!(rep.unmapped[0].command, "WebUI.executeJavaScript");
+    }
+
+    #[test]
+    fn truncated_and_garbage_input_is_reported() {
+        let empty = ["Test 't' has no importable steps."];
+        let rep = parse_katalon_script("t", "WebUI.scrollToElement(");
+        assert!(rep.tests[0].1.steps.is_empty());
+        assert_eq!(rep.unmapped[0].command, "WebUI.scrollToElement");
+        assert_eq!(rep.warnings, empty);
+        assert_eq!(
+            parse_katalon_script("t", "%%% not groovy {{{").warnings,
+            empty
+        );
+        let rep = parse_katalon_script("t", "WebUI.click()");
+        assert_eq!(rep.tests[0].1.steps.len(), 1);
+        assert_eq!(
+            rep.warnings,
+            ["Test 't', step s1: missing target; fill it in before running."]
+        );
     }
 }

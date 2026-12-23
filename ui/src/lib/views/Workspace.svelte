@@ -23,7 +23,8 @@
   import { view } from '../state/view.svelte';
   import { MANIFEST, workspace } from '../state/workspace.svelte';
   import { theme } from '../theme.svelte';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { run } from '../state/run.svelte';
 
   function enterHistory() {
     history.stale = true;
@@ -37,7 +38,12 @@
   /** What to close once the user accepts losing unsaved edits. */
   let closing = $state<'workspace' | 'window' | null>(null);
   // `busy`: an edit still in flight (blur on the way to the button) has not marked its doc dirty yet.
-  const unsafe = () => tests.busy || tests.unsaved.length > 0;
+  const unsafe = () => {
+    // Settings fields commit on blur, which a window close never fires; the commit sets `tests.busy` synchronously.
+    const el = document.activeElement;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.blur();
+    return tests.busy || tests.unsaved.length > 0 || document.querySelector('[data-draft]') !== null;
+  };
 
   function closeWorkspace() {
     if (unsafe()) closing = 'workspace';
@@ -77,6 +83,13 @@
   let sidebarTab = $state<'tests' | 'elements' | 'suites'>('tests');
   const change = $derived(workspace.externalChanges[MANIFEST]);
   const info = $derived(workspace.info);
+
+  // Scripts can appear or change while open: watcher and save reassign `tests.list`; a run start changes `run.phase`.
+  $effect(() => {
+    void tests.list;
+    void run.phase;
+    untrack(() => void workspace.refreshTrust());
+  });
 
   function reload() {
     if (change?.conflict) confirming = true;
@@ -153,7 +166,7 @@
     {#if info.restricted}
       <Banner
         tone="warning"
-        message={`This workspace contains ${info.scriptLocations.length} script step(s) (${info.scriptLocations.map((s) => `${s.testPath}#${s.stepId}`).join(', ')}) and opened in restricted mode. Scripts are disabled until you trust it.`}
+        message={`This workspace contains ${info.scriptLocations.length} script step(s) (${info.scriptLocations.map((s) => `${s.testPath}#${s.stepId}`).join(', ')}) and is in restricted mode. Scripts are disabled until you trust it.`}
         disabled={workspace.busy}
         actions={[{ label: 'Trust workspace', onclick: () => void workspace.trustWorkspace() }]}
       />

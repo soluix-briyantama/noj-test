@@ -91,6 +91,12 @@ impl CdpClient {
                 }
             }
             s.close();
+            // Subscribers never see `Closed` (the sender outlives the socket), so tell them.
+            let _ = s.events.send(CdpEvent {
+                session_id: None,
+                method: "Noj.disconnected".into(),
+                params: Value::Null,
+            });
         });
         Ok(Self {
             shared,

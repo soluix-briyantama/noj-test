@@ -56,6 +56,15 @@
   let dragId: string | null = null;
   let dropRow = $state<number | null>(null);
 
+  const WARNINGS = new Set<string>(['FRAGILE_LOCATOR', 'FIXED_WAIT']);
+  // Uncommitted cell text; Workspace reads it (via `data-draft`) before closing.
+  const draftDirty = $derived.by(() => {
+    const ed = editing;
+    const s = ed && steps.find((x) => x.id === ed.id);
+    const f = ed && FIELDS[ed.col];
+    if (!ed || !s || !f) return false;
+    return ed.draft !== (f === 'action' ? s.action : s[f]);
+  });
   const locked = $derived(readOnly || busy);
   const virtual = $derived(steps.length > VIRTUAL_ABOVE);
   const start = $derived(virtual ? Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN) : 0);
@@ -285,6 +294,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
   class="table-wrap"
+  data-draft={draftDirty ? '' : undefined}
   role="group"
   aria-label="Step table"
   tabindex={steps.length === 0 ? 0 : -1}
@@ -310,11 +320,12 @@
       {#each visible as step, v (step.id)}
         {@const i = start + v}
         {@const stepIssues = issuesByStep[step.id] ?? []}
+        {@const invalid = stepIssues.some((i) => !WARNINGS.has(i.code))}
         <!-- svelte-ignore a11y_role_supports_aria_props_implicit -->
         <tr
           aria-rowindex={i + 2}
           aria-selected={step.id === selectedId}
-          aria-invalid={stepIssues.length > 0 ? 'true' : undefined}
+          aria-invalid={invalid ? 'true' : undefined}
           class:sel={step.id === selectedId}
           class:off={!step.enabled}
           class:drop={dropRow === i}
@@ -344,7 +355,7 @@
                 dropRow = null;
               }}>⋮⋮</span
             >
-            {#if stepIssues.length > 0}<i class="ic ic-alert" aria-hidden="true"></i><span class="sr-only">Invalid</span>{/if}
+            {#if stepIssues.length > 0}<i class="ic ic-alert" aria-hidden="true"></i><span class="sr-only">{invalid ? 'Invalid' : 'Warning'}</span>{/if}
             {i + 1}
           </td>
           {#each [1, 2, 3, 4] as c (c)}
