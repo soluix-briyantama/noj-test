@@ -2,7 +2,7 @@
 
 Nodra - NOJ Test (code name `noj-test`) is a light, offline desktop tool to record, edit, and run browser UI tests. It replaces the everyday use of Selenium and Katalon Studio for QA engineers, with an install under 30 MB and no bundled browser. These docs are the Phase 1 (Inception) set and mirror the layout of the Nodra docs.
 
-**Status of this set:** Implemented through Fase 4 (E00–E16) on `main`. See [implementation-plan](planning/implementation-plan.md) for phase checklists and recorded owner decisions.
+**Status of this set:** Web UI testing implemented through Fase 4 (`E00`–`E16`) on `main`; unified API testing, modular installer, and Mobile roadmap planned for Fase `5A`–`9` (`E17`–`E41`, `#457`–`#462`). See [implementation-plan](planning/implementation-plan.md) for Web phase checklists and [implementation-roadmap](planning/implementation-roadmap.md) for unified milestones.
 
 ## Reading order
 
@@ -20,7 +20,8 @@ Nodra - NOJ Test (code name `noj-test`) is a light, offline desktop tool to reco
 |---|---|---|
 | Product | [project-overview](product/project-overview.md) | Problem, users, objectives, scope, exclusions |
 | Product | [brd](product/brd.md), [prd](product/prd.md) | Business case and product summary (cite requirements by ID) |
-| Product | [requirements](product/requirements.md) | Decisions D1-D12 and requirements R1-R18 with SHALL criteria (only place criteria text lives) |
+| Product | [requirements](product/requirements.md) | Web decisions D1-D12 and requirements R1-R18 with SHALL criteria (only place Web criteria text lives) |
+| Product | [requirements-api](product/requirements-api.md) | API decisions AD1-AD15 (with AD2a), requirements AR1-AR29, and ANFR-1-ANFR-12 with SHALL criteria |
 | Product | [requirements-analysis](product/requirements-analysis.md) | FR and NFR tables, boundaries, assumptions, open questions |
 | Architecture | [nodra-desktop-architecture](architecture/nodra-desktop-architecture.md) | Umbrella NODRA desktop architecture proposal (NODRA API + NODRA Automate) |
 | Architecture | [system-architecture](architecture/system-architecture.md) | Containers, modules, run sequence, extension points |
@@ -28,7 +29,8 @@ Nodra - NOJ Test (code name `noj-test`) is a light, offline desktop tool to reco
 | Architecture | [domain-model](architecture/domain-model.md) | Entities, invariants, file and SQLite shapes |
 | Architecture | [trd](architecture/trd.md) | Technical requirements index and budgets |
 | Architecture | [tech-stack](architecture/tech-stack.md) | Choices, versions policy, rejected alternatives, budgets |
-| Architecture | [adr/](architecture/adr/README.md) | ADR 0001-0017 |
+| Architecture | [adr/](architecture/adr/README.md) | ADR 0001-0018 (including [ADR-0018](architecture/adr/0018-api-module-and-modular-installer.md) API module & modular installer) |
+| Engineering | [github-workflow](engineering/github-workflow.md) | 3-level GitHub Issues hierarchy, labels, Project #3, milestones, and Definition of Done |
 | Engineering | [testing-guide](engineering/testing-guide.md) | Contributor how-to for tests |
 | Engineering | [coding-standards](engineering/coding-standards.md), [testing-strategy](engineering/testing-strategy.md), [security-standards](engineering/security-standards.md), [database-standards](engineering/database-standards.md) | Conventions and gates |
 | Engineering | [release-guide](engineering/release-guide.md), [platforms](engineering/platforms.md) | How to ship a release; per-OS status |
