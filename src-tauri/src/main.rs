@@ -206,6 +206,10 @@ fn main() {
             api_commands::app_shortcuts_get,
             api_commands::app_shortcuts_set,
             api_commands::app_purge_local_data,
+            api_commands::api_json_cst_parse,
+            api_commands::api_json_cst_patch,
+            api_commands::api_json_cst_search,
+            api_commands::api_json_lenient_normalize,
         ])
         .build(tauri::generate_context!());
     match result {

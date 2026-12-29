@@ -6,10 +6,22 @@
     disabled?: boolean;
     meta?: string;
   }
+
+  export interface FlatItem {
+    node: TreeNode;
+    level: number;
+    setSize: number;
+    posInSet: number;
+    parentId: string | null;
+    hasChildren: boolean;
+    expanded: boolean;
+  }
+
+  export type { FlatItem as TreeFlatItem };
 </script>
 
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
 
   interface Props {
     nodes: TreeNode[];
@@ -21,16 +33,7 @@
     overscan?: number;
     onSelect?: (node: TreeNode) => void;
     onToggle?: (node: TreeNode, expanded: boolean) => void;
-  }
-
-  interface FlatItem {
-    node: TreeNode;
-    level: number;
-    setSize: number;
-    posInSet: number;
-    parentId: string | null;
-    hasChildren: boolean;
-    expanded: boolean;
+    row?: Snippet<[FlatItem]>;
   }
 
   let {
@@ -43,6 +46,7 @@
     overscan = 6,
     onSelect,
     onToggle,
+    row,
   }: Props = $props();
 
   let scrollTop = $state(0);
@@ -135,8 +139,30 @@
     }
   }
 
+  function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
     if (flatItems.length === 0) return;
+
+    if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      return;
+    }
+
+    if (isEditableTarget(event.target)) {
+      if (event.key === 'Escape' && event.target instanceof HTMLElement) {
+        const treeItem = event.target.closest<HTMLElement>('[role="treeitem"]');
+        if (treeItem) {
+          event.preventDefault();
+          treeItem.focus();
+        }
+      }
+      return;
+    }
+
     const currentIndex = flatItems.findIndex((item) => item.node.id === activeId);
     const index = currentIndex >= 0 ? currentIndex : 0;
     const current = flatItems[index];
@@ -214,22 +240,38 @@
           data-tree-id={item.node.id}
           style:height="{rowHeight}px"
           style:padding-inline-start="{(item.level - 1) * 16 + 8}px"
-          onclick={() => {
-            if (item.hasChildren) setExpanded(item.node, !item.expanded);
+          onclick={(event) => {
+            if (!row) {
+              if (item.hasChildren) setExpanded(item.node, !item.expanded);
+              selectItem(item);
+              return;
+            }
+            if (
+              event.target instanceof HTMLElement &&
+              event.target.closest('button, input, select, textarea, a')
+            ) {
+              selectedId = item.node.id;
+              focusedId = item.node.id;
+              return;
+            }
             selectItem(item);
           }}
           onfocus={() => {
             focusedId = item.node.id;
           }}
         >
-          <span class="tree-twist" aria-hidden="true">
-            {#if item.hasChildren}
-              {item.expanded ? '▾' : '▸'}
+          {#if row}
+            {@render row(item)}
+          {:else}
+            <span class="tree-twist" aria-hidden="true">
+              {#if item.hasChildren}
+                {item.expanded ? '▾' : '▸'}
+              {/if}
+            </span>
+            <span class="tree-label">{item.node.label}</span>
+            {#if item.node.meta}
+              <span class="tree-meta">{item.node.meta}</span>
             {/if}
-          </span>
-          <span class="tree-label">{item.node.label}</span>
-          {#if item.node.meta}
-            <span class="tree-meta">{item.node.meta}</span>
           {/if}
         </div>
       {/each}

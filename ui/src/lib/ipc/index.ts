@@ -130,6 +130,71 @@ export type SideExportSummaryDto = {
   skippedSteps: SkippedStep[];
   warnings: string[];
 };
+export type ByteSpan = { start: number; end: number };
+export type CstPathSegment =
+  | { ObjectEntry: { index: number; key: string } }
+  | { ArrayIndex: number };
+export type CstPath = CstPathSegment[];
+export type SpannedObjectEntry = {
+  entry_span: ByteSpan;
+  key_span: ByteSpan;
+  raw_key: string;
+  decoded_key: string;
+  value: SpannedNode;
+};
+export type SpannedKind =
+  | 'Null'
+  | { Bool: boolean }
+  | { Number: { raw: string } }
+  | { String: { raw: string; decoded: string } }
+  | { Placeholder: { raw: string; name: string } }
+  | { RawFallback: { raw: string; depth: number } }
+  | { Array: { items: SpannedNode[] } }
+  | { Object: { entries: SpannedObjectEntry[] } };
+export type SpannedNode = {
+  span: ByteSpan;
+  kind: SpannedKind;
+};
+export type CstFieldType =
+  | 'String'
+  | 'Number'
+  | 'Boolean'
+  | 'Null'
+  | 'Object'
+  | 'Array'
+  | 'Placeholder';
+export type CstValueInput =
+  | 'Null'
+  | { Bool: boolean }
+  | { Number: { raw: string } }
+  | { String: { decoded: string } }
+  | { Placeholder: { raw: string } }
+  | 'EmptyObject'
+  | 'EmptyArray';
+export type CstPatchOp =
+  | { SetValue: { path: CstPath; value: CstValueInput } }
+  | { RenameKey: { path: CstPath; new_key: string } }
+  | { InsertObjectEntry: { parent: CstPath; index: number; key: string; value: CstValueInput } }
+  | { InsertArrayItem: { parent: CstPath; index: number; value: CstValueInput } }
+  | { DeleteEntry: { path: CstPath } }
+  | { MoveEntry: { parent: CstPath; from_index: number; to_index: number } }
+  | { ChangeType: { path: CstPath; target_type: CstFieldType; confirmed_lossy: boolean } };
+export type JsonCstParseDto = {
+  root: SpannedNode;
+  duplicatePaths: CstPath[];
+};
+export type JsonCstPatchDto = {
+  source: string;
+  duplicatePaths: CstPath[];
+};
+export type JsonCstSearchDto = {
+  matches: CstPath[];
+};
+export type JsonLenientNormalizeDto = {
+  normalized: string;
+  strippedComments: number;
+  strippedTrailingCommas: number;
+};
 export type ImportKind = 'side' | 'katalon' | 'selenium-py' | 'selenium-java';
 export type SeleniumCodeLanguage = 'python' | 'java';
 export type RunStartOpts = {
@@ -541,3 +606,15 @@ export const appShortcutsSet = (bindings: Record<string, string>) =>
   call<Record<string, string>>('app_shortcuts_set', { bindings });
 export const appPurgeLocalData = (confirmPhrase: string) =>
   call<PurgeSummaryDto>('app_purge_local_data', { confirmPhrase });
+
+export const apiJsonCstParse = (input: string, depthLimit?: number | null) =>
+  call<JsonCstParseDto>('api_json_cst_parse', {
+    input,
+    depthLimit: depthLimit ?? null,
+  });
+export const apiJsonCstPatch = (source: string, op: CstPatchOp) =>
+  call<JsonCstPatchDto>('api_json_cst_patch', { source, op });
+export const apiJsonCstSearch = (input: string, query: string) =>
+  call<JsonCstSearchDto>('api_json_cst_search', { input, query });
+export const apiJsonLenientNormalize = (input: string) =>
+  call<JsonLenientNormalizeDto>('api_json_lenient_normalize', { input });

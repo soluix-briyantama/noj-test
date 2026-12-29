@@ -1,6 +1,6 @@
 import type { VariableSuggestion } from './types';
 
-const PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
+const PLACEHOLDER_RE = /\{\{\s*(\$?[A-Za-z0-9_.-]+)\s*\}\}/g;
 
 export interface AutocompleteContext {
   query: string;

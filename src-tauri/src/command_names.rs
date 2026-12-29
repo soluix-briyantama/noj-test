@@ -105,4 +105,8 @@ pub const COMMANDS: &[&str] = &[
     "app_shortcuts_get",
     "app_shortcuts_set",
     "app_purge_local_data",
+    "api_json_cst_parse",
+    "api_json_cst_patch",
+    "api_json_cst_search",
+    "api_json_lenient_normalize",
 ];

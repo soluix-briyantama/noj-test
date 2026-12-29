@@ -109,6 +109,10 @@
     "allow-api-secret-mark-from-finding",
     "allow-app-shortcuts-get",
     "allow-app-shortcuts-set",
-    "allow-app-purge-local-data"
+    "allow-app-purge-local-data",
+    "allow-api-json-cst-parse",
+    "allow-api-json-cst-patch",
+    "allow-api-json-cst-search",
+    "allow-api-json-lenient-normalize"
   ]
 }

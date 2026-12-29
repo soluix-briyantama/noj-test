@@ -1561,3 +1561,35 @@ pub struct PurgeSummaryDto {
     pub removed_files: u32,
     pub removed_bytes: u64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JsonCstParseDto {
+    pub root: noj_core::api::json_cst::SpannedNode,
+    pub duplicate_paths: Vec<noj_core::api::json_cst::CstPath>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JsonCstPatchDto {
+    pub source: String,
+    pub duplicate_paths: Vec<noj_core::api::json_cst::CstPath>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JsonCstSearchDto {
+    pub matches: Vec<noj_core::api::json_cst::CstPath>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JsonLenientNormalizeDto {
+    pub normalized: String,
+    pub stripped_comments: usize,
+    pub stripped_trailing_commas: usize,
+}
