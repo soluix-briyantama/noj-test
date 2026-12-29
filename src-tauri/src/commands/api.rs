@@ -1,5 +1,6 @@
 //! API workbench, module gating, and host bridge IPC commands (E18-S01-T03, E18-S04-T02).
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,7 +20,7 @@ use noj_engine::api::{ApiSendEvent, ApiSendPipeline};
 use noj_store::{
     open_workspace_db, ApiCollectionIndex, ApiEnvCurrentStore, ApiFolderIndex, ApiHistoryEntry,
     ApiHistoryStore, ApiRequestMeta, ApiWorkspaceIndex, ApiWorkspaceRepo, HistorySearchQuery,
-    WorkspaceRoot,
+    ResponseSpool, WorkspaceRoot,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -28,9 +29,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::dto::{
     ApiCollectionIndexDto, ApiFolderIndexDto, ApiRequestMetaDto, ApiSendEventDto,
-    ApiSendRequestDto, ApiWorkspaceIndexDto, EffectiveVarDto, FileFilterDto, HistoryEntryDto,
-    HistorySearchDto, ImplicitHeaderDto, IpcError, ModulesStateDto, SpoolPageDto, WindowInfoDto,
+    ApiSendRequestDto, ApiWorkspaceIndexDto, AppLogEntryDto, EffectiveVarDto, FileFilterDto,
+    HistoryEntryDto, HistorySearchDto, ImplicitHeaderDto, IpcError, ModulesStateDto,
+    PurgeSummaryDto, SpoolPageDto, WindowInfoDto,
 };
+use crate::logging::AppLogRing;
 use crate::state::AppState;
 
 const WINDOW_TITLE: &str = "Nodra - NOJ Test";
@@ -1184,6 +1187,260 @@ pub async fn api_env_effective_vars(
     .await
 }
 
+#[tauri::command]
+pub async fn app_logs_read(
+    state: State<'_, AppState>,
+    limit: Option<u32>,
+) -> Result<Vec<AppLogEntryDto>, IpcError> {
+    let logs = Arc::clone(&state.app_logs);
+    blocking(move || logs.read_recent(limit)).await
+}
+
+#[tauri::command]
+pub async fn app_logs_clear(state: State<'_, AppState>) -> Result<(), IpcError> {
+    let logs = Arc::clone(&state.app_logs);
+    blocking(move || logs.clear()).await
+}
+
+fn replace_secret_with_placeholder(
+    source_text: &str,
+    secret_value: &str,
+    secret_name: &str,
+) -> Result<String, IpcError> {
+    if secret_value.is_empty() {
+        return Err(IpcError::new(
+            ErrorCode::InvalidArgument,
+            "secret value must not be empty",
+        ));
+    }
+    let placeholder = format!("{{{{{secret_name}}}}}");
+    Ok(source_text.replace(secret_value, &placeholder))
+}
+
+#[tauri::command]
+pub async fn api_secret_mark_from_finding(
+    state: State<'_, AppState>,
+    env: String,
+    secret_name: String,
+    secret_value: String,
+    source_text: String,
+) -> Result<String, IpcError> {
+    let current = Arc::clone(&state.current);
+    let secrets = Arc::clone(&state.secrets);
+    blocking(move || {
+        validate_secret_inputs(&env, &secret_name)?;
+        let replaced = replace_secret_with_placeholder(&source_text, &secret_value, &secret_name)?;
+        let secret = Secret::new(secret_value).map_err(noj_store::StoreError::from)?;
+        let ws_id = current_workspace_id(&current)?;
+        secrets
+            .set(&ws_id, &env, &secret_name, &secret)
+            .map_err(noj_store::StoreError::from)?;
+        drop(secret);
+        Ok(replaced)
+    })
+    .await
+}
+
+fn shortcuts_file_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("shortcuts.json")
+}
+
+fn validate_and_normalize_shortcuts(
+    bindings: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, IpcError> {
+    let mut normalized = BTreeMap::new();
+    let mut seen_chords: HashMap<String, String> = HashMap::with_capacity(bindings.len());
+
+    for (raw_action, raw_chord) in bindings {
+        let action = raw_action.trim();
+        let chord = raw_chord.trim();
+        if action.is_empty() {
+            return Err(IpcError::new(
+                ErrorCode::InvalidArgument,
+                "shortcut action id must not be empty",
+            ));
+        }
+        if chord.is_empty() {
+            return Err(IpcError::new(
+                ErrorCode::InvalidArgument,
+                format!("shortcut binding for action '{action}' must not be empty"),
+            ));
+        }
+        let key = chord.to_ascii_lowercase();
+        if let Some(existing_action) = seen_chords.insert(key, action.to_owned()) {
+            return Err(IpcError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "duplicate shortcut binding '{chord}' for actions '{existing_action}' and '{action}'"
+                ),
+            ));
+        }
+        normalized.insert(action.to_owned(), chord.to_owned());
+    }
+    Ok(normalized)
+}
+
+fn read_shortcuts_file(path: &Path) -> Result<BTreeMap<String, String>, IpcError> {
+    match fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str::<BTreeMap<String, String>>(&raw).map_err(|e| {
+            IpcError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid shortcuts.json: {e}"),
+            )
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(IpcError::new(
+            ErrorCode::Io,
+            format!("failed to read shortcuts: {e}"),
+        )),
+    }
+}
+
+fn write_shortcuts_file(
+    path: &Path,
+    bindings: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, IpcError> {
+    let normalized = validate_and_normalize_shortcuts(bindings)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            IpcError::new(
+                ErrorCode::Io,
+                format!("failed to create shortcuts directory: {e}"),
+            )
+        })?;
+    }
+    let json = serde_json::to_string_pretty(&normalized).map_err(|e| {
+        IpcError::new(
+            ErrorCode::Internal,
+            format!("failed to serialize shortcuts: {e}"),
+        )
+    })?;
+    fs::write(path, json)
+        .map_err(|e| IpcError::new(ErrorCode::Io, format!("failed to write shortcuts: {e}")))?;
+    Ok(normalized)
+}
+
+#[tauri::command]
+pub async fn app_shortcuts_get(
+    state: State<'_, AppState>,
+) -> Result<BTreeMap<String, String>, IpcError> {
+    let path = shortcuts_file_path(&state.app_data_dir);
+    blocking(move || read_shortcuts_file(&path)).await
+}
+
+#[tauri::command]
+pub async fn app_shortcuts_set(
+    state: State<'_, AppState>,
+    bindings: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, IpcError> {
+    let path = shortcuts_file_path(&state.app_data_dir);
+    blocking(move || write_shortcuts_file(&path, bindings)).await
+}
+
+fn remove_file_counted(path: &Path) -> Result<(u32, u64), IpcError> {
+    let meta = match fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(e) => {
+            return Err(IpcError::new(
+                ErrorCode::Io,
+                format!("failed to stat {}: {e}", path.display()),
+            ));
+        }
+    };
+    if !meta.is_file() {
+        return Ok((0, 0));
+    }
+    let size = meta.len();
+    match fs::remove_file(path) {
+        Ok(()) => Ok((1, size)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((0, 0)),
+        Err(e) => Err(IpcError::new(
+            ErrorCode::Io,
+            format!("failed to remove {}: {e}", path.display()),
+        )),
+    }
+}
+
+fn remove_dir_files_counted(dir: &Path) -> Result<(u32, u64), IpcError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(e) => {
+            return Err(IpcError::new(
+                ErrorCode::Io,
+                format!("failed to read dir {}: {e}", dir.display()),
+            ));
+        }
+    };
+    let mut files = 0u32;
+    let mut bytes = 0u64;
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            IpcError::new(
+                ErrorCode::Io,
+                format!("failed to read dir entry in {}: {e}", dir.display()),
+            )
+        })?;
+        let (f, b) = remove_file_counted(&entry.path())?;
+        files = files.saturating_add(f);
+        bytes = bytes.saturating_add(b);
+    }
+    Ok((files, bytes))
+}
+
+fn purge_local_data_at(
+    app_data_dir: &Path,
+    app_logs: &AppLogRing,
+    response_spool: &ResponseSpool,
+    confirm_phrase: &str,
+) -> Result<PurgeSummaryDto, IpcError> {
+    if confirm_phrase != "DELETE" {
+        return Err(IpcError::new(
+            ErrorCode::InvalidArgument,
+            "confirmation phrase must be exactly \"DELETE\"",
+        ));
+    }
+
+    let mut removed_files = 0u32;
+    let mut removed_bytes = 0u64;
+
+    if let Some(logs_dir) = app_logs.path().parent() {
+        let (f, b) = remove_dir_files_counted(logs_dir)?;
+        removed_files = removed_files.saturating_add(f);
+        removed_bytes = removed_bytes.saturating_add(b);
+    }
+    app_logs.clear()?;
+
+    let (f, b) = remove_file_counted(&shortcuts_file_path(app_data_dir))?;
+    removed_files = removed_files.saturating_add(f);
+    removed_bytes = removed_bytes.saturating_add(b);
+
+    let (f, b) = remove_dir_files_counted(response_spool.spool_dir())?;
+    removed_files = removed_files.saturating_add(f);
+    removed_bytes = removed_bytes.saturating_add(b);
+    response_spool.cleanup_all().map_err(IpcError::from)?;
+
+    Ok(PurgeSummaryDto {
+        removed_files,
+        removed_bytes,
+    })
+}
+
+#[tauri::command]
+pub async fn app_purge_local_data(
+    state: State<'_, AppState>,
+    confirm_phrase: String,
+) -> Result<PurgeSummaryDto, IpcError> {
+    let app_data_dir = state.app_data_dir.clone();
+    let app_logs = Arc::clone(&state.app_logs);
+    let response_spool = Arc::clone(&state.response_spool);
+    blocking(move || {
+        purge_local_data_at(&app_data_dir, &app_logs, &response_spool, &confirm_phrase)
+    })
+    .await
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1279,5 +1536,80 @@ mod tests {
             &digest,
             "user_copied_something_else"
         ));
+    }
+
+    #[test]
+    fn mark_from_finding_replaces_secret_occurrences_and_rejects_empty() {
+        let src = "Authorization: Bearer tok_secret_999\nX-Backup: tok_secret_999";
+        let replaced = replace_secret_with_placeholder(src, "tok_secret_999", "API_TOKEN").unwrap();
+        assert_eq!(
+            replaced,
+            "Authorization: Bearer {{API_TOKEN}}\nX-Backup: {{API_TOKEN}}"
+        );
+        assert!(replace_secret_with_placeholder(src, "", "API_TOKEN").is_err());
+    }
+
+    #[test]
+    fn shortcuts_rejects_duplicate_bindings_and_persists_valid() {
+        let mut dup = BTreeMap::new();
+        dup.insert("send_request".into(), "Ctrl+Enter".into());
+        dup.insert("save_request".into(), "ctrl+enter".into());
+        let err = validate_and_normalize_shortcuts(dup).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("noj_shortcuts_test_{uniq}"));
+        let path = shortcuts_file_path(&dir);
+
+        assert!(read_shortcuts_file(&path).unwrap().is_empty());
+
+        let mut valid = BTreeMap::new();
+        valid.insert("send_request".into(), " Ctrl+Enter ".into());
+        valid.insert("save_request".into(), "Ctrl+S".into());
+        let written = write_shortcuts_file(&path, valid).unwrap();
+        assert_eq!(
+            written.get("send_request").map(String::as_str),
+            Some("Ctrl+Enter")
+        );
+        assert_eq!(read_shortcuts_file(&path).unwrap(), written);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn purge_local_data_requires_exact_delete_phrase_and_wipes_targets() {
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("noj_purge_test_{uniq}"));
+        let logs = AppLogRing::new(&dir);
+        let spool = ResponseSpool::with_threshold(&dir, 4);
+
+        logs.append("info", "test", "hello world").unwrap();
+        let mut bindings = BTreeMap::new();
+        bindings.insert("send".into(), "Ctrl+Enter".into());
+        write_shortcuts_file(&shortcuts_file_path(&dir), bindings).unwrap();
+        let mut writer = spool.begin_write("ex-1").unwrap();
+        writer.write_chunk(b"0123456789").unwrap();
+        let _ = writer.finish().unwrap();
+
+        assert!(purge_local_data_at(&dir, &logs, &spool, "delete").is_err());
+        assert!(purge_local_data_at(&dir, &logs, &spool, "").is_err());
+        assert!(purge_local_data_at(&dir, &logs, &spool, "DELETE ").is_err());
+
+        let summary = purge_local_data_at(&dir, &logs, &spool, "DELETE").unwrap();
+        assert_eq!(summary.removed_files, 3);
+        assert!(summary.removed_bytes > 0);
+        assert!(logs.read_recent(None).unwrap().is_empty());
+        assert!(read_shortcuts_file(&shortcuts_file_path(&dir))
+            .unwrap()
+            .is_empty());
+        assert!(!spool.spool_dir().join("ex-1.bin").exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

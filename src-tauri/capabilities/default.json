@@ -98,6 +98,12 @@
     "allow-api-history-delete",
     "allow-api-history-clear",
     "allow-api-env-effective-vars",
-    "allow-api-copy-secret-with-autoclear"
+    "allow-api-copy-secret-with-autoclear",
+    "allow-app-logs-read",
+    "allow-app-logs-clear",
+    "allow-api-secret-mark-from-finding",
+    "allow-app-shortcuts-get",
+    "allow-app-shortcuts-set",
+    "allow-app-purge-local-data"
   ]
 }

@@ -1515,3 +1515,21 @@ pub struct EffectiveVarDto {
     pub origin: String,
     pub is_secret: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AppLogEntryDto {
+    pub timestamp: String,
+    pub level: String,
+    pub source: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PurgeSummaryDto {
+    pub removed_files: u32,
+    pub removed_bytes: u64,
+}

@@ -4,6 +4,7 @@ pub mod api_db;
 pub mod api_drafts;
 pub mod api_env_store;
 pub mod api_history;
+pub mod api_tabs;
 pub mod api_workspace;
 pub mod app_settings;
 pub mod archive;
@@ -14,6 +15,7 @@ pub mod baselines;
 pub mod batch;
 pub mod clock;
 pub mod data;
+pub mod data_location;
 pub mod drafts;
 pub mod elements;
 pub mod environments;
@@ -24,10 +26,13 @@ pub mod ids;
 pub mod lock;
 pub mod manifest;
 pub mod path;
+pub mod purge;
 pub mod recent;
 pub mod registry;
 pub mod reports;
 pub mod secrets;
+pub mod secrets_backup;
+pub mod secrets_vault;
 pub mod session;
 pub mod spool;
 pub mod state_dir;
@@ -47,6 +52,9 @@ pub use api_history::{
     escape_fts5_query, ApiHistoryEntry, ApiHistoryStore, HistoryPrunePolicy, HistoryPruneReport,
     HistorySearchQuery, DEFAULT_HISTORY_MAX_AGE_DAYS, DEFAULT_HISTORY_MAX_BYTES,
     DEFAULT_HISTORY_MAX_ENTRIES,
+};
+pub use api_tabs::{
+    clear_tab_session, load_tab_session, save_tab_session, TabSessionItem, TabSessionState,
 };
 pub use api_workspace::{
     serialize_api_yaml_checked, ApiCollectionIndex, ApiFolderIndex, ApiRequestMeta,
@@ -68,6 +76,9 @@ pub use baselines::{delete_baseline, list_baselines, read_baseline, save_baselin
 pub use batch::{AtomicBatchWriter, BatchOp};
 pub use clock::SystemClock;
 pub use data::load_data_file;
+pub use data_location::{
+    relocate_data_dir, sweep_orphan_spools, RelocationSummary, SpoolSweepSummary,
+};
 pub use drafts::RecorderDraft;
 pub use elements::{
     delete_element, element_keys, list_elements, load_element_source, read_element_file,
@@ -87,12 +98,20 @@ pub use ids::{new_run_id, new_test_id, new_workspace_id};
 pub use lock::{WorkspaceWriteLock, DEFAULT_LOCK_TTL, WORKSPACE_LOCK_FILE};
 pub use manifest::{create_layout, read_manifest, ManifestLoad, LAYOUT_DIRS, MANIFEST_FILE};
 pub use path::{normalize_workspace_rel_path, WorkspacePath, WorkspaceRoot};
+pub use purge::{purge_all_local_data, PurgeSummary};
 pub use recent::{RecentEntry, RecentWorkspaces, MAX_RECENT_WORKSPACES};
 pub use registry::{hash_bytes, FileRegistry};
 pub use reports::{export_report, render_report, ReportFormat};
 pub use secrets::{
     auth_secret_key, ChainSecretStore, EnvSecretStore, KeyringSecretStore, MemorySecretStore,
     KEYRING_INLINE_LIMIT,
+};
+pub use secrets_backup::{
+    export_encrypted_backup, export_encrypted_backup_with_iterations, import_encrypted_backup,
+    SECRET_BACKUP_FORMAT, SECRET_BACKUP_VERSION,
+};
+pub use secrets_vault::{
+    PassphraseVaultStore, DEFAULT_PBKDF2_ITERATIONS, VAULT_FILE_NAME, VAULT_KDF, VAULT_VERSION,
 };
 pub use session::{
     Deps, HistoryStatus, OpenWorkspace, ProfileSave, ReadOnly, RunSnapshot, TestView, WorkspaceInfo,

@@ -7,6 +7,7 @@ mod api_commands;
 mod command_names;
 mod commands;
 mod dto;
+mod logging;
 mod state;
 mod update;
 
@@ -27,6 +28,13 @@ fn main() {
             let fs = Arc::new(StdFileSystem);
             let clock = Arc::new(SystemClock);
             let dir = app.path().app_data_dir()?;
+            let app_logs = Arc::new(logging::AppLogRing::new(&dir));
+            let panic_logs = Arc::clone(&app_logs);
+            let prev_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let _ = panic_logs.append("error", "panic", &info.to_string());
+                prev_hook(info);
+            }));
             app.manage(state::AppState {
                 current: Arc::new(Mutex::new(None)),
                 recent: Arc::new(RecentWorkspaces::new(fs.clone(), clock.clone(), &dir)),
@@ -43,6 +51,8 @@ fn main() {
                 modules_override: Arc::new(Mutex::new(None)),
                 api_sends: Arc::new(Mutex::new(HashMap::new())),
                 response_spool: Arc::new(ResponseSpool::new(&dir)),
+                app_data_dir: dir,
+                app_logs,
             });
             Ok(())
         })
@@ -140,6 +150,12 @@ fn main() {
             api_commands::api_history_clear,
             api_commands::api_env_effective_vars,
             api_commands::api_copy_secret_with_autoclear,
+            api_commands::app_logs_read,
+            api_commands::app_logs_clear,
+            api_commands::api_secret_mark_from_finding,
+            api_commands::app_shortcuts_get,
+            api_commands::app_shortcuts_set,
+            api_commands::app_purge_local_data,
         ])
         .build(tauri::generate_context!());
     match result {
