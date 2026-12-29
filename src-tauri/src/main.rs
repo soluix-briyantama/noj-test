@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use noj_store::{
-    AppSettingsStore, Deps, KeyringSecretStore, RecentWorkspaces, StdFileSystem, SystemClock,
-    WorkspaceTrustStore,
+    AppSettingsStore, Deps, KeyringSecretStore, RecentWorkspaces, ResponseSpool, StdFileSystem,
+    SystemClock, WorkspaceTrustStore,
 };
 use tauri::Manager;
 
@@ -42,6 +42,7 @@ fn main() {
                 installed_modules: state::load_installed_modules(),
                 modules_override: Arc::new(Mutex::new(None)),
                 api_sends: Arc::new(Mutex::new(HashMap::new())),
+                response_spool: Arc::new(ResponseSpool::new(&dir)),
             });
             Ok(())
         })
@@ -128,6 +129,9 @@ fn main() {
             api_commands::api_secret_has,
             api_commands::workspace_open_new_window,
             api_commands::workspace_list_windows,
+            api_commands::api_response_read_page,
+            api_commands::api_response_save_to_file,
+            api_commands::api_implicit_headers_preview,
         ])
         .build(tauri::generate_context!());
     match result {

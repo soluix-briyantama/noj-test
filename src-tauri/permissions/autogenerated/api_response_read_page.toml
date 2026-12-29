@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-api-response-read-page"
+description = "Enables the api_response_read_page command without any pre-configured scope."
+commands.allow = ["api_response_read_page"]
+
+[[permission]]
+identifier = "deny-api-response-read-page"
+description = "Denies the api_response_read_page command without any pre-configured scope."
+commands.deny = ["api_response_read_page"]

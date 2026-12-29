@@ -5,7 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use bytes::Bytes;
 use noj_core::api::{
-    EngineExchangeSummary, EngineRequest, EngineResponseHead, HttpTransportError, WireCapture,
+    EngineExchangeSummary, EngineRequest, EngineResponseHead, HttpTransportError, SecretRedactor,
+    WireCapture,
 };
 use noj_http::port::{HttpEngine, ResponseChunkSink};
 use tokio_util::sync::CancellationToken;
@@ -93,6 +94,11 @@ pub enum ApiSendEvent {
     },
     RequestSent {
         wire_capture: WireCapture,
+        is_exact_wire: bool,
+        limitation_label: Option<String>,
+        header_preview: String,
+        body_preview: String,
+        redacted_ranges: Vec<(usize, usize)>,
     },
     ResponseHead {
         head: EngineResponseHead,
@@ -112,13 +118,48 @@ pub enum ApiSendEvent {
 
 struct EventChunkSink {
     on_event: Arc<dyn Fn(ApiSendEvent) + Send + Sync>,
+    redactor: SecretRedactor,
 }
 
 #[async_trait]
 impl ResponseChunkSink for EventChunkSink {
     async fn on_head(&self, head: EngineResponseHead) -> Result<(), HttpTransportError> {
+        let raw_header = String::from_utf8_lossy(&head.wire_capture.header_bytes);
+        let raw_body = String::from_utf8_lossy(&head.wire_capture.body_preview);
+
+        let red_header = self.redactor.redact(&raw_header);
+        let red_body = self.redactor.redact(&raw_body);
+
+        let header_len = red_header.text.len();
+        let mut redacted_ranges: Vec<(usize, usize)> = red_header
+            .ranges
+            .into_iter()
+            .map(|r| (r.start, r.end))
+            .collect();
+        redacted_ranges.extend(
+            red_body
+                .ranges
+                .into_iter()
+                .map(|r| (header_len + r.start, header_len + r.end)),
+        );
+
+        let is_exact_wire = head.wire_capture.is_exact_wire;
+        let limitation_label = head.wire_capture.limitation_label.clone();
+        let redacted_capture = WireCapture {
+            is_exact_wire,
+            limitation_label: limitation_label.clone(),
+            header_bytes: red_header.text.as_bytes().to_vec(),
+            body_preview: red_body.text.as_bytes().to_vec(),
+            body_truncated: head.wire_capture.body_truncated,
+        };
+
         (self.on_event)(ApiSendEvent::RequestSent {
-            wire_capture: head.wire_capture.clone(),
+            wire_capture: redacted_capture,
+            is_exact_wire,
+            limitation_label,
+            header_preview: red_header.text,
+            body_preview: red_body.text,
+            redacted_ranges,
         });
         (self.on_event)(ApiSendEvent::ResponseHead { head });
         Ok(())
@@ -138,6 +179,7 @@ impl ResponseChunkSink for EventChunkSink {
 pub struct ApiSendPipeline {
     engine: Arc<dyn HttpEngine>,
     stages: Vec<Arc<dyn PipelineStage>>,
+    redactor: SecretRedactor,
 }
 
 impl ApiSendPipeline {
@@ -151,12 +193,35 @@ impl ApiSendPipeline {
                 Arc::new(TransportStage),
                 Arc::new(HistoryStage),
             ],
+            redactor: SecretRedactor::default(),
         }
     }
 
     /// Creates a pipeline with custom stages (used by tests and extensions).
     pub fn with_stages(engine: Arc<dyn HttpEngine>, stages: Vec<Arc<dyn PipelineStage>>) -> Self {
-        Self { engine, stages }
+        Self {
+            engine,
+            stages,
+            redactor: SecretRedactor::default(),
+        }
+    }
+
+    /// Attaches a `SecretRedactor` used to mask active secret values in `RequestSent` events.
+    #[must_use]
+    pub fn with_redactor(mut self, redactor: SecretRedactor) -> Self {
+        self.redactor = redactor;
+        self
+    }
+
+    /// Convenience helper to configure active secret values to redact from `RequestSent`.
+    #[must_use]
+    pub fn with_secrets<I, S>(mut self, secrets: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.redactor = SecretRedactor::new(secrets);
+        self
     }
 
     /// Returns stage names in execution order.
@@ -193,6 +258,7 @@ impl ApiSendPipeline {
 
         let sink = Box::new(EventChunkSink {
             on_event: on_event.clone(),
+            redactor: self.redactor.clone(),
         });
         let summary = match self.engine.send(req, cancel.clone(), sink).await {
             Ok(s) => s,
@@ -227,6 +293,7 @@ fn emit_error(on_event: &Arc<dyn Fn(ApiSendEvent) + Send + Sync>, err: &HttpTran
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::sync::Mutex;
 
@@ -407,5 +474,66 @@ mod tests {
         assert_eq!(evs.len(), 2);
         assert!(matches!(&evs[0], ApiSendEvent::Started { .. }));
         assert!(matches!(&evs[1], ApiSendEvent::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn request_sent_redacts_active_secrets_and_reports_ranges() {
+        let fake = Arc::new(FakeHttpEngine::new());
+        let secret = "super_secret_token_999";
+        let mut head = sample_head();
+        head.wire_capture = WireCapture {
+            is_exact_wire: false,
+            limitation_label: Some("HTTP/2 logical preview".into()),
+            header_bytes: format!("POST /pay HTTP/2\r\nAuthorization: Bearer {secret}\r\n\r\n")
+                .into_bytes(),
+            body_preview: format!("{{\"token\":\"{secret}\"}}").into_bytes(),
+            body_truncated: false,
+        };
+        fake.push_response(head, vec![Bytes::from_static(b"ok")]);
+
+        let pipeline = ApiSendPipeline::new(fake).with_secrets([secret]);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_cb = events.clone();
+
+        pipeline
+            .execute(
+                "send-secret".into(),
+                sample_req(),
+                CancellationToken::new(),
+                Arc::new(move |ev| {
+                    events_cb.lock().unwrap().push(ev);
+                }),
+            )
+            .await
+            .unwrap();
+
+        let evs = events.lock().unwrap();
+        let req_sent = evs
+            .iter()
+            .find(|e| matches!(e, ApiSendEvent::RequestSent { .. }))
+            .expect("RequestSent emitted");
+        let ApiSendEvent::RequestSent {
+            wire_capture,
+            is_exact_wire,
+            limitation_label,
+            header_preview,
+            body_preview,
+            redacted_ranges,
+        } = req_sent
+        else {
+            unreachable!();
+        };
+
+        assert!(!*is_exact_wire);
+        assert_eq!(limitation_label.as_deref(), Some("HTTP/2 logical preview"));
+        assert!(!header_preview.contains(secret));
+        assert!(!body_preview.contains(secret));
+        assert!(!String::from_utf8_lossy(&wire_capture.header_bytes).contains(secret));
+        assert!(!String::from_utf8_lossy(&wire_capture.body_preview).contains(secret));
+        assert_eq!(redacted_ranges.len(), 2);
+        let combined = format!("{header_preview}{body_preview}");
+        for &(start, end) in redacted_ranges {
+            assert_eq!(&combined[start..end], noj_core::SECRET_MASK);
+        }
     }
 }

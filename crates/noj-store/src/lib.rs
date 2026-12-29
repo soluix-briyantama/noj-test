@@ -26,6 +26,7 @@ pub mod registry;
 pub mod reports;
 pub mod secrets;
 pub mod session;
+pub mod spool;
 pub mod state_dir;
 pub mod suites;
 pub mod test_files;
@@ -85,6 +86,9 @@ pub use secrets::{
 };
 pub use session::{
     Deps, HistoryStatus, OpenWorkspace, ProfileSave, ReadOnly, RunSnapshot, TestView, WorkspaceInfo,
+};
+pub use spool::{
+    ResponseSpool, ResponseSpoolWriter, SpoolFinish, SpoolPage, SPOOL_THRESHOLD_BYTES,
 };
 pub use state_dir::{ensure_state_dir, STATE_DIR};
 pub use suites::{

@@ -1,12 +1,15 @@
 //! API workbench, module gating, and host bridge IPC commands (E18-S01-T03, E18-S04-T02).
+use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use noj_core::api::{EngineRequest, HttpVersionPref};
+use noj_core::api::{
+    resolve_implicit_headers, EngineRequest, HttpVersionPref, ImplicitHeaderAction,
+};
 use noj_core::{
     validate_environment_name, validate_secret_name, ActiveModules, ErrorCode, Secret, WorkspaceId,
 };
@@ -17,7 +20,8 @@ use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::dto::{
-    ApiSendEventDto, ApiSendRequestDto, FileFilterDto, IpcError, ModulesStateDto, WindowInfoDto,
+    ApiSendEventDto, ApiSendRequestDto, FileFilterDto, ImplicitHeaderDto, IpcError,
+    ModulesStateDto, SpoolPageDto, WindowInfoDto,
 };
 use crate::state::AppState;
 
@@ -56,12 +60,20 @@ fn modules_state(
 fn map_event(ev: ApiSendEvent) -> ApiSendEventDto {
     match ev {
         ApiSendEvent::Started { send_id } => ApiSendEventDto::Started { send_id },
-        ApiSendEvent::RequestSent { wire_capture } => ApiSendEventDto::RequestSent {
-            is_exact_wire: wire_capture.is_exact_wire,
-            limitation_label: wire_capture.limitation_label,
-            header_text: String::from_utf8_lossy(&wire_capture.header_bytes).into_owned(),
-            body_preview: String::from_utf8_lossy(&wire_capture.body_preview).into_owned(),
+        ApiSendEvent::RequestSent {
+            wire_capture,
+            is_exact_wire,
+            limitation_label,
+            header_preview,
+            body_preview,
+            redacted_ranges,
+        } => ApiSendEventDto::RequestSent {
+            is_exact_wire,
+            limitation_label,
+            header_text: header_preview,
+            body_preview,
             body_truncated: wire_capture.body_truncated,
+            redacted_ranges,
         },
         ApiSendEvent::ResponseHead { head } => ApiSendEventDto::ResponseHead {
             status: head.status,
@@ -575,6 +587,113 @@ pub async fn workspace_list_windows(app: AppHandle) -> Result<Vec<WindowInfoDto>
     Ok(windows)
 }
 
+#[tauri::command]
+pub async fn api_response_read_page(
+    state: State<'_, AppState>,
+    exchange_id: String,
+    offset: u64,
+    length: u32,
+) -> Result<SpoolPageDto, IpcError> {
+    let spool = state.response_spool.clone();
+    blocking(move || {
+        let page = spool
+            .read_page(&exchange_id, offset, length as usize)
+            .map_err(IpcError::from)?;
+        let bytes_len = u32::try_from(page.bytes.len()).unwrap_or(u32::MAX);
+        Ok(SpoolPageDto {
+            exchange_id: page.exchange_id,
+            offset: page.offset,
+            text: String::from_utf8_lossy(&page.bytes).into_owned(),
+            bytes_len,
+            total_bytes: page.total_bytes,
+            has_more: page.has_more,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_response_save_to_file(
+    state: State<'_, AppState>,
+    exchange_id: String,
+    dest_path: String,
+) -> Result<u64, IpcError> {
+    let trimmed = dest_path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(IpcError::new(
+            ErrorCode::InvalidArgument,
+            "destination path is empty",
+        ));
+    }
+    let spool = state.response_spool.clone();
+    blocking(move || {
+        spool
+            .save_to_file(&exchange_id, &PathBuf::from(trimmed))
+            .map_err(IpcError::from)
+    })
+    .await
+}
+
+fn parse_implicit_actions(
+    overrides: BTreeMap<String, String>,
+) -> BTreeMap<String, ImplicitHeaderAction> {
+    overrides
+        .into_iter()
+        .map(|(k, v)| {
+            let action = if v.eq_ignore_ascii_case("suppress") {
+                ImplicitHeaderAction::Suppress
+            } else if v.eq_ignore_ascii_case("default") {
+                ImplicitHeaderAction::Default
+            } else {
+                ImplicitHeaderAction::Override(v)
+            };
+            (k, action)
+        })
+        .collect()
+}
+
+fn resolve_implicit_headers_dto(
+    host: &str,
+    content_length: Option<u64>,
+    user_headers: &[(String, String)],
+    overrides: BTreeMap<String, String>,
+) -> Vec<ImplicitHeaderDto> {
+    let cl = content_length.and_then(|n| usize::try_from(n).ok());
+    let actions = parse_implicit_actions(overrides);
+    resolve_implicit_headers(host, cl, user_headers, &actions)
+        .into_iter()
+        .map(|h| {
+            let action = match h.action {
+                ImplicitHeaderAction::Default => "default",
+                ImplicitHeaderAction::Override(_) => "override",
+                ImplicitHeaderAction::Suppress => "suppress",
+            }
+            .to_owned();
+            ImplicitHeaderDto {
+                name: h.name,
+                value: h.value,
+                action,
+                overridden_by_user: h.overridden_by_user,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn api_implicit_headers_preview(
+    host: String,
+    content_length: Option<u64>,
+    user_headers: Vec<(String, String)>,
+    overrides: BTreeMap<String, String>,
+) -> Result<Vec<ImplicitHeaderDto>, IpcError> {
+    Ok(resolve_implicit_headers_dto(
+        &host,
+        content_length,
+        &user_headers,
+        overrides,
+    ))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -607,5 +726,31 @@ mod tests {
             build_window_url_path(Some("C:\\my ws\\a&b=1")),
             "index.html?workspace=C%3A%5Cmy%20ws%5Ca%26b%3D1"
         );
+    }
+
+    #[test]
+    fn implicit_headers_preview_maps_overrides_and_suppress() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("User-Agent".into(), "CustomBot/1.0".into());
+        overrides.insert("Accept-Encoding".into(), "suppress".into());
+
+        let headers = resolve_implicit_headers_dto(
+            "api.example.com",
+            Some(42),
+            &[("Accept".into(), "application/json".into())],
+            overrides,
+        );
+
+        let ua = headers.iter().find(|h| h.name == "User-Agent").unwrap();
+        assert_eq!(ua.value, "CustomBot/1.0");
+        assert_eq!(ua.action, "override");
+
+        assert!(headers.iter().all(|h| h.name != "Accept-Encoding"));
+
+        let accept = headers.iter().find(|h| h.name == "Accept").unwrap();
+        assert!(accept.overridden_by_user);
+
+        let cl = headers.iter().find(|h| h.name == "Content-Length").unwrap();
+        assert_eq!(cl.value, "42");
     }
 }

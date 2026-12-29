@@ -4,12 +4,30 @@
   import { describeError } from '../ipc/errors';
   import { environments } from '../state/environments.svelte';
   import { workspace } from '../state/workspace.svelte';
+  import ImplicitHeaders from './ImplicitHeaders.svelte';
+  import ResponseViewer from './ResponseViewer.svelte';
+  import SettingsTab from './SettingsTab.svelte';
+  import {
+    defaultImplicitHeaders,
+    defaultRequestSettings,
+    type ImplicitHeaderRule,
+    type RawRequestData,
+    type RequestSettings,
+    type TimelineData,
+  } from './types';
 
   const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
+  const DEFAULTS = defaultRequestSettings();
+
+  type RequestConfigTab = 'body' | 'implicitHeaders' | 'settings';
 
   let method = $state<string>('GET');
   let url = $state<string>('');
   let body = $state<string>('');
+  let requestTab = $state<RequestConfigTab>('body');
+  let implicitHeaders = $state<ImplicitHeaderRule[]>(defaultImplicitHeaders());
+  let settings = $state<RequestSettings>(defaultRequestSettings());
+
   let sending = $state(false);
   let activeSendId = $state<string | null>(null);
 
@@ -18,8 +36,12 @@
   let httpVersion = $state('');
   let responseHeaders = $state<Array<[string, string]>>([]);
   let responseBody = $state('');
-  let elapsedMs = $state<number | null>(null);
+  let headerWireBytes = $state<number | null>(null);
+  let wireBodyBytes = $state<number | null>(null);
   let decodedBodyBytes = $state<number | null>(null);
+  let elapsedMs = $state<number | null>(null);
+  let rawRequest = $state<RawRequestData | null>(null);
+  let timeline = $state<TimelineData | null>(null);
   let cancelled = $state(false);
   let errorMessage = $state<string | null>(null);
 
@@ -29,8 +51,12 @@
     httpVersion = '';
     responseHeaders = [];
     responseBody = '';
-    elapsedMs = null;
+    headerWireBytes = null;
+    wireBodyBytes = null;
     decodedBodyBytes = null;
+    elapsedMs = null;
+    rawRequest = null;
+    timeline = null;
     cancelled = false;
     errorMessage = null;
   }
@@ -40,19 +66,41 @@
       case 'started':
         activeSendId = ev.sendId;
         break;
+      case 'requestSent':
+        rawRequest = {
+          isExactWire: ev.isExactWire,
+          limitationLabel: ev.limitationLabel,
+          headerText: ev.headerText,
+          bodyPreview: ev.bodyPreview,
+          bodyTruncated: ev.bodyTruncated,
+        };
+        break;
       case 'responseHead':
         status = ev.status;
         reason = ev.reason;
         httpVersion = ev.httpVersion;
         responseHeaders = ev.headers;
+        headerWireBytes = ev.headerWireBytes;
         break;
       case 'responseChunk':
         responseBody += ev.previewUtf8;
         break;
       case 'finished':
         status = ev.status;
-        elapsedMs = ev.elapsedMs;
+        wireBodyBytes = ev.wireBodyBytes;
         decodedBodyBytes = ev.decodedBodyBytes;
+        elapsedMs = ev.elapsedMs;
+        timeline = {
+          httpVersion,
+          redirects: [],
+          phases: {
+            dnsMs: 0,
+            connectMs: 0,
+            tlsMs: 0,
+            ttfbMs: ev.elapsedMs,
+            downloadMs: 0,
+          },
+        };
         sending = false;
         activeSendId = null;
         break;
@@ -66,9 +114,17 @@
         sending = false;
         activeSendId = null;
         break;
-      case 'requestSent':
-        break;
     }
+  }
+
+  function buildHeaders(): Array<[string, string]> {
+    const out: Array<[string, string]> = [];
+    for (const rule of implicitHeaders) {
+      if (rule.mode === 'override' && rule.overrideValue.trim()) {
+        out.push([rule.name, rule.overrideValue.trim()]);
+      }
+    }
+    return out;
   }
 
   async function send(e: SubmitEvent) {
@@ -80,9 +136,21 @@
     const req: ApiSendRequestDto = {
       method,
       url: targetUrl,
-      headers: [],
+      headers: buildHeaders(),
       body: method === 'GET' || method === 'HEAD' ? '' : body,
     };
+    if (settings.followRedirects !== DEFAULTS.followRedirects) {
+      req.followRedirects = settings.followRedirects;
+    }
+    if (settings.verifyTls !== DEFAULTS.verifyTls) {
+      req.verifyTls = settings.verifyTls;
+    }
+    if (settings.connectTimeoutMs !== DEFAULTS.connectTimeoutMs) {
+      req.connectTimeoutMs = settings.connectTimeoutMs;
+    }
+    if (settings.readTimeoutMs !== DEFAULTS.readTimeoutMs) {
+      req.readTimeoutMs = settings.readTimeoutMs;
+    }
     try {
       const id = await ipc.apiSendStart(req, handleEvent);
       if (sending) activeSendId = id;
@@ -131,64 +199,76 @@
     {/if}
   </form>
 
-  {#if method !== 'GET' && method !== 'HEAD'}
-    <label class="api-body-field">
-      <span class="meta">Request body</span>
-      <textarea
-        aria-label="Request body"
-        rows="4"
-        class="mono"
-        placeholder="Raw request body"
-        bind:value={body}
-        disabled={sending}
-      ></textarea>
-    </label>
-  {/if}
-
-  <section class="card stack api-response" aria-label="Response">
-    <div class="row api-response-head">
-      <h2>Response</h2>
-      {#if sending}
-        <span class="meta" role="status">Sending…</span>
-      {:else if cancelled}
-        <span class="meta" role="status">Cancelled</span>
-      {:else if status !== null}
-        <span class="mono tabular" data-testid="response-status">
-          {status}{reason ? ` ${reason}` : ''}
-        </span>
-        {#if httpVersion}<span class="meta">{httpVersion}</span>{/if}
-        {#if elapsedMs !== null}<span class="meta tabular">{elapsedMs} ms</span>{/if}
-        {#if decodedBodyBytes !== null}<span class="meta tabular">{decodedBodyBytes} B</span>{/if}
-      {/if}
+  <section class="card stack api-request-config" aria-label="Request Configuration">
+    <div class="req-tabs" role="tablist" aria-label="Request Configuration Tabs">
+      <button
+        type="button"
+        role="tab"
+        class="req-tab"
+        aria-selected={requestTab === 'body'}
+        onclick={() => (requestTab = 'body')}
+      >
+        Body
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="req-tab"
+        aria-selected={requestTab === 'implicitHeaders'}
+        onclick={() => (requestTab = 'implicitHeaders')}
+      >
+        Implicit Headers
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="req-tab"
+        aria-selected={requestTab === 'settings'}
+        onclick={() => (requestTab = 'settings')}
+      >
+        Settings
+      </button>
     </div>
 
-    {#if errorMessage}
-      <p class="error" role="alert">{errorMessage}</p>
-    {/if}
-
-    {#if responseHeaders.length}
-      <div class="api-headers">
-        <h3>Headers</h3>
-        <dl class="mono">
-          {#each responseHeaders as [k, v], i (i)}
-            <div class="header-row">
-              <dt>{k}</dt>
-              <dd>{v}</dd>
-            </div>
-          {/each}
-        </dl>
-      </div>
-    {/if}
-
-    {#if responseBody}
-      <div class="api-body-out">
-        <h3>Body</h3>
-        <pre data-testid="response-body">{responseBody}</pre>
-      </div>
-    {:else if !sending && status === null && !errorMessage && !cancelled}
-      <p class="meta">Enter a URL and click Send to inspect the response.</p>
+    {#if requestTab === 'body'}
+      {#if method !== 'GET' && method !== 'HEAD'}
+        <label class="api-body-field">
+          <span class="meta">Request body</span>
+          <textarea
+            aria-label="Request body"
+            rows="4"
+            class="mono"
+            placeholder="Raw request body"
+            bind:value={body}
+            disabled={sending}
+          ></textarea>
+        </label>
+      {:else}
+        <p class="meta">{method} requests do not send a request body.</p>
+      {/if}
+    {:else if requestTab === 'implicitHeaders'}
+      <ImplicitHeaders bind:headers={implicitHeaders} disabled={sending} />
+    {:else}
+      <SettingsTab bind:settings disabled={sending} />
     {/if}
   </section>
+
+  <ResponseViewer
+    {status}
+    {reason}
+    {httpVersion}
+    {elapsedMs}
+    {headerWireBytes}
+    {wireBodyBytes}
+    {decodedBodyBytes}
+    headers={responseHeaders}
+    body={responseBody}
+    {sending}
+    {cancelled}
+    {errorMessage}
+    {timeline}
+    {rawRequest}
+  />
 </section>
 
 <style>
@@ -211,42 +291,35 @@
     gap: var(--space-2);
     align-items: center;
   }
+  .api-request-config {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .req-tabs {
+    display: flex;
+    gap: var(--space-1);
+    border-bottom: 1px solid var(--border);
+  }
+  .req-tab {
+    padding: var(--space-1) var(--space-3);
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    cursor: pointer;
+  }
+  .req-tab:hover {
+    color: var(--fg);
+  }
+  .req-tab[aria-selected='true'] {
+    color: var(--fg);
+    border-bottom-color: var(--accent);
+  }
   .api-body-field textarea {
     width: 100%;
     resize: vertical;
-  }
-  .api-response-head {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-  }
-  .api-headers dl {
-    margin: var(--space-2) 0 0;
-    display: grid;
-    gap: var(--space-1);
-  }
-  .header-row {
-    display: grid;
-    grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
-    gap: var(--space-2);
-  }
-  .header-row dt {
-    color: var(--fg-2);
-    font-weight: var(--weight-medium);
-    overflow-wrap: anywhere;
-  }
-  .header-row dd {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-  .api-body-out pre {
-    margin-top: var(--space-2);
-    padding: var(--space-3);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    max-height: 420px;
-    overflow: auto;
   }
 </style>

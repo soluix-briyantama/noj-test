@@ -7,7 +7,9 @@ use noj_core::{ActiveModules, SecretStore};
 use noj_driver::port::BrowserDriver;
 use noj_engine::{RecorderHandle, RunHandle};
 use noj_http::port::HttpEngine;
-use noj_store::{AppSettingsStore, Deps, OpenWorkspace, RecentWorkspaces, WorkspaceTrustStore};
+use noj_store::{
+    AppSettingsStore, Deps, OpenWorkspace, RecentWorkspaces, ResponseSpool, WorkspaceTrustStore,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -33,6 +35,8 @@ pub struct AppState {
     pub modules_override: Arc<Mutex<Option<ActiveModules>>>,
     /// In-flight API send cancellation tokens keyed by `send_id`.
     pub api_sends: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    /// >5 MiB response body disk spool for paginated reads and streaming save.
+    pub response_spool: Arc<ResponseSpool>,
 }
 
 /// Reads `<exe_dir>/modules.json` if present and valid; otherwise defaults to both modules enabled.

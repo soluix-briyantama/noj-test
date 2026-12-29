@@ -7,7 +7,9 @@ import type { ActiveModules } from './generated/ActiveModules';
 import type { ApiSendEventDto } from './generated/ApiSendEventDto';
 import type { ApiSendRequestDto } from './generated/ApiSendRequestDto';
 import type { FileFilterDto } from './generated/FileFilterDto';
+import type { ImplicitHeaderDto } from './generated/ImplicitHeaderDto';
 import type { ModulesStateDto } from './generated/ModulesStateDto';
+import type { SpoolPageDto } from './generated/SpoolPageDto';
 import type { WindowInfoDto } from './generated/WindowInfoDto';
 import type { EditCommand } from './generated/EditCommand';
 import type { EditResultDto } from './generated/EditResultDto';
@@ -108,7 +110,9 @@ export type {
   ApiSendEventDto,
   ApiSendRequestDto,
   FileFilterDto,
+  ImplicitHeaderDto,
   ModulesStateDto,
+  SpoolPageDto,
   WindowInfoDto,
   BrowserDetectionDto,
   DetectedBrowserDto,
@@ -391,3 +395,22 @@ export const workspaceOpenNewWindow = (path?: string | null) =>
   call<WindowInfoDto>('workspace_open_new_window', { path: path ?? null });
 export const workspaceListWindows = () =>
   call<WindowInfoDto[]>('workspace_list_windows');
+export const apiResponseReadPage = (
+  exchangeId: string,
+  offset: number,
+  length: number,
+) => call<SpoolPageDto>('api_response_read_page', { exchangeId, offset, length });
+export const apiResponseSaveToFile = (exchangeId: string, destPath: string) =>
+  call<number>('api_response_save_to_file', { exchangeId, destPath });
+export const apiImplicitHeadersPreview = (
+  host: string,
+  contentLength: number | null,
+  userHeaders: Array<[string, string]>,
+  overrides: Record<string, string>,
+) =>
+  call<ImplicitHeaderDto[]>('api_implicit_headers_preview', {
+    host,
+    contentLength,
+    userHeaders,
+    overrides,
+  });
