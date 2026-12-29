@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::auth::AuthConfig;
 use crate::api::schema::KeyValueRow;
+use crate::api::signing::SignatureAttachment;
 
 /// Provenance of an inherited auth configuration or header.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +60,41 @@ pub fn resolve_effective_auth(
         );
     }
     (AuthConfig::None, InheritedSource::Default)
+}
+
+/// Resolves effective signature attachment using nearest-wins precedence:
+/// `request -> nearest folder -> ... -> outermost folder -> collection -> Default(Disabled)`.
+///
+/// `folder_chain` is ordered root-to-leaf (outermost folder first, immediate parent folder last).
+pub fn resolve_effective_signature(
+    collection: (&str, &str, &SignatureAttachment),
+    folder_chain: &[(&str, &str, &SignatureAttachment)],
+    request_signature: &SignatureAttachment,
+) -> (SignatureAttachment, InheritedSource) {
+    if !matches!(request_signature, SignatureAttachment::Inherit) {
+        return (request_signature.clone(), InheritedSource::Request);
+    }
+    for &(id, name, sig) in folder_chain.iter().rev() {
+        if !matches!(sig, SignatureAttachment::Inherit) {
+            return (
+                sig.clone(),
+                InheritedSource::Folder {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                },
+            );
+        }
+    }
+    if !matches!(collection.2, SignatureAttachment::Inherit) {
+        return (
+            collection.2.clone(),
+            InheritedSource::Collection {
+                id: collection.0.to_owned(),
+                name: collection.1.to_owned(),
+            },
+        );
+    }
+    (SignatureAttachment::Disabled, InheritedSource::Default)
 }
 
 /// Resolves effective headers using nearest-wins case-insensitive override:
@@ -197,5 +233,44 @@ mod tests {
         assert_eq!(effective[1].value, "application/json");
         assert_eq!(effective[1].source, InheritedSource::Request);
         assert_eq!(effective[2].value, "folder-trace");
+    }
+
+    #[test]
+    fn signature_inheritance_nearest_wins() {
+        let col_sig = SignatureAttachment::Profile {
+            profile_id: "col-prof".to_owned(),
+        };
+        let folder_sig = SignatureAttachment::Profile {
+            profile_id: "folder-prof".to_owned(),
+        };
+        let (eff, src) = resolve_effective_signature(
+            ("c1", "Payments", &col_sig),
+            &[("f1", "SNAP", &folder_sig)],
+            &SignatureAttachment::Inherit,
+        );
+        assert_eq!(eff, folder_sig);
+        assert_eq!(
+            src,
+            InheritedSource::Folder {
+                id: "f1".to_owned(),
+                name: "SNAP".to_owned(),
+            }
+        );
+
+        let (eff_dis, src_dis) = resolve_effective_signature(
+            ("c1", "Payments", &col_sig),
+            &[("f1", "SNAP", &folder_sig)],
+            &SignatureAttachment::Disabled,
+        );
+        assert_eq!(eff_dis, SignatureAttachment::Disabled);
+        assert_eq!(src_dis, InheritedSource::Request);
+
+        let (eff_def, src_def) = resolve_effective_signature(
+            ("c1", "Payments", &SignatureAttachment::Inherit),
+            &[],
+            &SignatureAttachment::Inherit,
+        );
+        assert_eq!(eff_def, SignatureAttachment::Disabled);
+        assert_eq!(src_def, InheritedSource::Default);
     }
 }

@@ -1269,6 +1269,10 @@ pub struct ImportPreviewTestDto {
 #[ts(export)]
 pub struct ImportPreviewDto {
     pub tests: Vec<ImportPreviewTestDto>,
+    pub element_count: u32,
+    pub suite_count: u32,
+    pub environment_count: u32,
+    pub data_file_count: u32,
     pub conflicts: Vec<String>,
     pub unmapped: Vec<noj_core::UnmappedItem>,
     pub warnings: Vec<String>,
@@ -1280,7 +1284,31 @@ pub struct ImportPreviewDto {
 pub struct ImportCommitSummaryDto {
     pub written_tests: Vec<String>,
     pub written_elements: Vec<String>,
+    pub written_suites: Vec<String>,
+    pub written_environments: Vec<String>,
+    pub written_data_files: Vec<String>,
     pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MigrationExportSummaryDto {
+    pub out_dir: String,
+    pub file_count: u32,
+    pub skipped_steps: Vec<noj_core::SkippedStep>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SideExportSummaryDto {
+    pub out_path: String,
+    pub test_count: u32,
+    pub suite_count: u32,
+    pub skipped_steps: Vec<noj_core::SkippedStep>,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

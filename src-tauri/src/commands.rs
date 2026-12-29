@@ -21,11 +21,12 @@ use crate::dto::{
     BrowserDetectionDto, EditResultDto, ElementEntryDto, ElementHealthDto, ElementUsageDto,
     EnvironmentDto, FfmpegStatusDto, HealProposalDto, HistoryCursorDto, HistoryFilterDto,
     HistoryPageDto, ImportCommitSummaryDto, ImportPreviewDto, ImportPreviewTestDto, IpcError,
-    LocatorTestResultDto, NamedProfileDto, ProfileDto, ProfileListDto, ProfileSaveDto,
-    PruneReportDto, RecentEntryDto, RecordControlDto, RecorderDraftDto, RecorderEventDto,
-    ReportFormatDto, RunDetailDto, RunStartedDto, SecretEntryDto, SecretListDto, SuiteDto,
-    SuiteRunStartedDto, TestDocDto, TestSummaryDto, ValidationIssueDto, WorkspaceChangedDto,
-    WorkspaceInfoDto, WorkspaceTrustDto, ZipExportSummaryDto, ZipImportSummaryDto, ZipPreviewDto,
+    LocatorTestResultDto, MigrationExportSummaryDto, NamedProfileDto, ProfileDto, ProfileListDto,
+    ProfileSaveDto, PruneReportDto, RecentEntryDto, RecordControlDto, RecorderDraftDto,
+    RecorderEventDto, ReportFormatDto, RunDetailDto, RunStartedDto, SecretEntryDto, SecretListDto,
+    SideExportSummaryDto, SuiteDto, SuiteRunStartedDto, TestDocDto, TestSummaryDto,
+    ValidationIssueDto, WorkspaceChangedDto, WorkspaceInfoDto, WorkspaceTrustDto,
+    ZipExportSummaryDto, ZipImportSummaryDto, ZipPreviewDto,
 };
 use crate::state::{request_stop, ActiveRecorder, AppState, RunClaim};
 
@@ -1659,12 +1660,38 @@ pub fn locator_health_list(
     })
 }
 
+const MAX_IMPORT_TEXT_BYTES: usize = 20 * 1024 * 1024;
+
+fn read_import_payload(
+    fs: &dyn noj_core::FileSystem,
+    content: String,
+    file_path: Option<String>,
+) -> Result<String, IpcError> {
+    let Some(raw_path) = file_path.filter(|p| !p.trim().is_empty()) else {
+        return Ok(content);
+    };
+    let abs = require_absolute(&raw_path)?;
+    let bytes = fs.read(&abs).map_err(|e| {
+        IpcError::new(
+            ErrorCode::Io,
+            format!("failed to read '{}': {e}", abs.display()),
+        )
+    })?;
+    if bytes.len() > MAX_IMPORT_TEXT_BYTES {
+        return Err(IpcError::new(
+            ErrorCode::InvalidArgument,
+            "import file exceeds 20 MiB limit",
+        ));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| IpcError::new(ErrorCode::InvalidArgument, "import file is not valid UTF-8"))
+}
+
 fn preview_from_report(
     ws: &noj_store::OpenWorkspace,
     report: &noj_core::ImportReport,
 ) -> ImportPreviewDto {
-    let rels: Vec<String> = report.tests.iter().map(|(p, _)| p.clone()).collect();
-    let conflicts = noj_store::detect_conflicts(ws.workspace_root(), &rels);
+    let conflicts = noj_store::archive::detect_import_conflicts(ws.workspace_root(), report);
     ImportPreviewDto {
         tests: report
             .tests
@@ -1675,9 +1702,24 @@ fn preview_from_report(
                 step_count: u32::try_from(t.steps.len()).unwrap_or(u32::MAX),
             })
             .collect(),
+        element_count: u32::try_from(report.elements.len()).unwrap_or(u32::MAX),
+        suite_count: u32::try_from(report.suites.len()).unwrap_or(u32::MAX),
+        environment_count: u32::try_from(report.environments.len()).unwrap_or(u32::MAX),
+        data_file_count: u32::try_from(report.data_files.len()).unwrap_or(u32::MAX),
         conflicts,
         unmapped: report.unmapped.clone(),
         warnings: report.warnings.clone(),
+    }
+}
+
+fn commit_summary_dto(sum: noj_store::ImportCommitSummary) -> ImportCommitSummaryDto {
+    ImportCommitSummaryDto {
+        written_tests: sum.written_tests,
+        written_elements: sum.written_elements,
+        written_suites: sum.written_suites,
+        written_environments: sum.written_environments,
+        written_data_files: sum.written_data_files,
+        skipped: sum.skipped,
     }
 }
 
@@ -1685,8 +1727,10 @@ fn preview_from_report(
 pub fn import_preview_side(
     state: State<'_, AppState>,
     content: String,
+    file_path: Option<String>,
 ) -> Result<ImportPreviewDto, IpcError> {
-    let report = noj_core::parse_side_json(&content)
+    let payload = read_import_payload(&*state.deps.fs, content, file_path)?;
+    let report = noj_core::parse_side_json(&payload)
         .map_err(|e| IpcError::new(ErrorCode::InvalidArgument, e.to_string()))?;
     with_current(&state.current, |ws| Ok(preview_from_report(ws, &report)))
 }
@@ -1702,19 +1746,82 @@ pub fn import_preview_katalon(
 }
 
 #[tauri::command]
+pub fn import_preview_katalon_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> Result<ImportPreviewDto, IpcError> {
+    let dir = require_absolute(&folder_path)?;
+    let report = noj_store::archive::read_katalon_project_folder(&*state.deps.fs, &dir)
+        .map_err(IpcError::from)?;
+    with_current(&state.current, |ws| Ok(preview_from_report(ws, &report)))
+}
+
+#[tauri::command]
+pub fn import_commit_katalon_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+    overwrite: std::collections::BTreeMap<String, bool>,
+) -> Result<ImportCommitSummaryDto, IpcError> {
+    let dir = require_absolute(&folder_path)?;
+    let report = noj_store::archive::read_katalon_project_folder(&*state.deps.fs, &dir)
+        .map_err(IpcError::from)?;
+    with_current(&state.current, |ws| {
+        let sum = noj_store::commit_import_report(
+            &*state.deps.fs,
+            ws.workspace_root(),
+            &report,
+            &overwrite,
+        )?;
+        Ok(commit_summary_dto(sum))
+    })
+}
+
+#[tauri::command]
+pub fn import_preview_selenium_code(
+    state: State<'_, AppState>,
+    language: String,
+    name: String,
+    content: String,
+    file_path: Option<String>,
+) -> Result<ImportPreviewDto, IpcError> {
+    let payload = read_import_payload(&*state.deps.fs, content, file_path)?;
+    let report = match language.as_str() {
+        "python" => noj_core::import::parse_selenium_python(&name, &payload),
+        "java" => noj_core::import::parse_selenium_java(&name, &payload),
+        other => {
+            return Err(IpcError::new(
+                ErrorCode::InvalidArgument,
+                format!("unsupported selenium language '{other}' (expected 'python' or 'java')"),
+            ));
+        }
+    };
+    with_current(&state.current, |ws| Ok(preview_from_report(ws, &report)))
+}
+
+#[tauri::command]
 pub fn import_commit(
     state: State<'_, AppState>,
     kind: String,
     name: Option<String>,
     content: String,
     overwrite: std::collections::BTreeMap<String, bool>,
+    file_path: Option<String>,
 ) -> Result<ImportCommitSummaryDto, IpcError> {
+    let payload = read_import_payload(&*state.deps.fs, content, file_path)?;
     let report = match kind.as_str() {
-        "side" => noj_core::parse_side_json(&content)
+        "side" => noj_core::parse_side_json(&payload)
             .map_err(|e| IpcError::new(ErrorCode::InvalidArgument, e.to_string()))?,
         "katalon" => {
-            noj_core::parse_katalon_script(name.as_deref().unwrap_or("Katalon Test"), &content)
+            noj_core::parse_katalon_script(name.as_deref().unwrap_or("Katalon Test"), &payload)
         }
+        "selenium-py" => noj_core::import::parse_selenium_python(
+            name.as_deref().unwrap_or("Selenium Python Test"),
+            &payload,
+        ),
+        "selenium-java" => noj_core::import::parse_selenium_java(
+            name.as_deref().unwrap_or("Selenium Java Test"),
+            &payload,
+        ),
         other => {
             return Err(IpcError::new(
                 ErrorCode::InvalidArgument,
@@ -1729,10 +1836,49 @@ pub fn import_commit(
             &report,
             &overwrite,
         )?;
-        Ok(ImportCommitSummaryDto {
-            written_tests: sum.written_tests,
-            written_elements: sum.written_elements,
-            skipped: sum.skipped,
+        Ok(commit_summary_dto(sum))
+    })
+}
+
+#[tauri::command]
+pub fn export_katalon_project(
+    state: State<'_, AppState>,
+    dest_dir: String,
+) -> Result<MigrationExportSummaryDto, IpcError> {
+    let dir = require_absolute(&dest_dir)?;
+    with_current(&state.current, |ws| {
+        let sum = noj_store::archive::write_katalon_export_folder(
+            &*state.deps.fs,
+            ws.workspace_root(),
+            &dir,
+        )?;
+        Ok(MigrationExportSummaryDto {
+            out_dir: sum.out_dir,
+            file_count: u32::try_from(sum.file_count).unwrap_or(u32::MAX),
+            skipped_steps: sum.skipped_steps,
+            warnings: sum.warnings,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn export_side_file(
+    state: State<'_, AppState>,
+    dest_file: String,
+) -> Result<SideExportSummaryDto, IpcError> {
+    let file = require_absolute(&dest_file)?;
+    with_current(&state.current, |ws| {
+        let sum = noj_store::archive::export_workspace_side_file(
+            &*state.deps.fs,
+            ws.workspace_root(),
+            &file,
+        )?;
+        Ok(SideExportSummaryDto {
+            out_path: sum.out_path,
+            test_count: u32::try_from(sum.test_count).unwrap_or(u32::MAX),
+            suite_count: u32::try_from(sum.suite_count).unwrap_or(u32::MAX),
+            skipped_steps: sum.skipped_steps,
+            warnings: sum.warnings,
         })
     })
 }

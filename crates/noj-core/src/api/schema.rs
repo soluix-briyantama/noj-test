@@ -7,6 +7,7 @@ use serde_json::Map;
 
 use crate::api::auth::AuthConfig;
 use crate::api::implicit_headers::ImplicitHeaderAction;
+use crate::api::signing::SignatureAttachment;
 use crate::api::HttpVersionPref;
 use crate::workspace::Extra;
 
@@ -206,6 +207,8 @@ pub struct ApiRequestFile {
     pub body: RequestBodySpec,
     #[serde(default, skip_serializing_if = "is_default_auth")]
     pub auth: AuthConfig,
+    #[serde(default, skip_serializing_if = "SignatureAttachment::is_inherit")]
+    pub signature: SignatureAttachment,
     #[serde(default, skip_serializing_if = "is_default_settings")]
     pub settings: ApiRequestSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -232,6 +235,7 @@ impl ApiRequestFile {
             headers: Vec::new(),
             body: RequestBodySpec::None,
             auth: AuthConfig::Inherit,
+            signature: SignatureAttachment::Inherit,
             settings: ApiRequestSettings::default(),
             extractions: Vec::new(),
             extra: Extra::new(),
@@ -254,6 +258,8 @@ pub struct ApiFolderFile {
     pub headers: Vec<KeyValueRow>,
     #[serde(default, skip_serializing_if = "is_default_auth")]
     pub auth: AuthConfig,
+    #[serde(default, skip_serializing_if = "SignatureAttachment::is_inherit")]
+    pub signature: SignatureAttachment,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variables: BTreeMap<String, String>,
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
@@ -270,6 +276,7 @@ impl ApiFolderFile {
             order: Vec::new(),
             headers: Vec::new(),
             auth: AuthConfig::Inherit,
+            signature: SignatureAttachment::Inherit,
             variables: BTreeMap::new(),
             extra: Extra::new(),
         }
@@ -291,6 +298,8 @@ pub struct ApiCollectionFile {
     pub headers: Vec<KeyValueRow>,
     #[serde(default, skip_serializing_if = "is_default_auth")]
     pub auth: AuthConfig,
+    #[serde(default, skip_serializing_if = "SignatureAttachment::is_inherit")]
+    pub signature: SignatureAttachment,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variables: BTreeMap<String, String>,
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
@@ -307,6 +316,7 @@ impl ApiCollectionFile {
             order: Vec::new(),
             headers: Vec::new(),
             auth: AuthConfig::Inherit,
+            signature: SignatureAttachment::Inherit,
             variables: BTreeMap::new(),
             extra: Extra::new(),
         }

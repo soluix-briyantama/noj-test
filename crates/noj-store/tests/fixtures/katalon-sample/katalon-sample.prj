@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Project>
+   <description>Sanitized sample Katalon Studio project fixture</description>
+   <name>katalon-sample</name>
+   <tag></tag>
+   <UUID>00000000-0000-4000-8000-000000000001</UUID>
+   <migratedVersion>5.9.0</migratedVersion>
+   <pageLoadTimeout>0</pageLoadTimeout>
+   <projectFileLocation>katalon-sample.prj</projectFileLocation>
+   <type>WEBUI</type>
+</Project>

@@ -10,6 +10,37 @@ use serde_json::Value;
 use crate::api::schema::{ExtractionRule, ExtractionSource};
 use crate::time::format_utc_millis;
 
+/// Formats `utc_millis` as an ISO-8601 timestamp with a numeric timezone offset
+/// (e.g. `2026-10-13T10:00:00+07:00`). `offset_minutes` is clamped to `-1439..=1439`.
+pub fn format_offset_millis(utc_millis: i64, offset_minutes: i32) -> String {
+    let clamped = offset_minutes.clamp(-1439, 1439);
+    let local_ms = utc_millis
+        .saturating_add(i64::from(clamped) * 60_000)
+        .max(0);
+    let days = local_ms / 86_400_000;
+    let rem = local_ms % 86_400_000;
+    // civil-from-days (H. Hinnant)
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let sign = if clamped < 0 { '-' } else { '+' };
+    let abs_min = clamped.unsigned_abs();
+    let oh = abs_min / 60;
+    let om = abs_min % 60;
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{sign}{oh:02}:{om:02}",
+        rem / 3_600_000,
+        rem / 60_000 % 60,
+        rem / 1000 % 60,
+    )
+}
+
 /// Provenance level of a resolved API variable (AD5 precedence).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -149,6 +180,11 @@ impl MemoizedDynamicCtx {
         z ^ (z >> 31)
     }
 
+    /// Returns the UTC epoch timestamp in milliseconds bound to this send context.
+    pub fn now_utc_millis(&self) -> i64 {
+        self.now_utc_millis
+    }
+
     pub fn resolve(&mut self, name: &str) -> Option<String> {
         let canonical = if name == "$guid" { "$uuid" } else { name };
         if let Some(cached) = self.memo.get(canonical) {
@@ -175,6 +211,14 @@ impl MemoizedDynamicCtx {
             }
             "$timestamp" => (self.now_utc_millis / 1000).to_string(),
             "$isoTimestamp" => format_utc_millis(self.now_utc_millis),
+            // Defaults to +07:00 (WIB / Bank Indonesia SNAP v1.0/v1.1 default).
+            "$isoOffsetTimestamp" => format_offset_millis(self.now_utc_millis, 7 * 60),
+            "$nonce" => {
+                let ts_mix = self.now_utc_millis as u64;
+                let hi = self.next_u64() ^ ts_mix.rotate_left(17);
+                let lo = self.next_u64() ^ ts_mix.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                format!("{hi:016x}{lo:016x}")
+            }
             "$randomInt" => (self.next_u64() % 1_000_000).to_string(),
             "$randomEmail" => {
                 let hex = self.next_u64() & 0xffff_ffff;

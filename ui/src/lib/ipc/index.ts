@@ -80,8 +80,9 @@ import type { PruneReportDto } from './generated/PruneReportDto';
 import type { SuiteDto } from './generated/SuiteDto';
 import type { ElementHealthDto } from './generated/ElementHealthDto';
 import type { HealProposalDto } from './generated/HealProposalDto';
-import type { ImportCommitSummaryDto } from './generated/ImportCommitSummaryDto';
-import type { ImportPreviewDto } from './generated/ImportPreviewDto';
+import type { ImportCommitSummaryDto as GeneratedImportCommitSummaryDto } from './generated/ImportCommitSummaryDto';
+import type { ImportPreviewDto as GeneratedImportPreviewDto } from './generated/ImportPreviewDto';
+import type { SkippedStep } from './generated/SkippedStep';
 import type { SnippetExport } from './generated/SnippetExport';
 import type { ZipExportSummaryDto } from './generated/ZipExportSummaryDto';
 import type { ZipImportSummaryDto } from './generated/ZipImportSummaryDto';
@@ -105,6 +106,32 @@ export type Evidence = GeneratedEvidence & {
   pageTitle?: string | null;
   recentRequests?: NetworkRequestEntry[];
 };
+export type ImportPreviewDto = GeneratedImportPreviewDto & {
+  elementCount: number;
+  suiteCount: number;
+  environmentCount: number;
+  dataFileCount: number;
+};
+export type ImportCommitSummaryDto = GeneratedImportCommitSummaryDto & {
+  writtenSuites: string[];
+  writtenEnvironments: string[];
+  writtenDataFiles: string[];
+};
+export type MigrationExportSummaryDto = {
+  outDir: string;
+  fileCount: number;
+  skippedSteps: SkippedStep[];
+  warnings: string[];
+};
+export type SideExportSummaryDto = {
+  outPath: string;
+  testCount: number;
+  suiteCount: number;
+  skippedSteps: SkippedStep[];
+  warnings: string[];
+};
+export type ImportKind = 'side' | 'katalon' | 'selenium-py' | 'selenium-java';
+export type SeleniumCodeLanguage = 'python' | 'java';
 export type RunStartOpts = {
   environment?: string | null;
   dataPath?: string | null;
@@ -194,8 +221,7 @@ export type {
   WorkspaceTrustDto,
   ElementHealthDto,
   HealProposalDto,
-  ImportCommitSummaryDto,
-  ImportPreviewDto,
+  SkippedStep,
   SnippetExport,
   ZipExportSummaryDto,
   ZipImportSummaryDto,
@@ -354,16 +380,46 @@ export const healAcceptPromotion = (elementKey: string, locatorJson: string) =>
   call<ElementEntryDto>('heal_accept_promotion', { elementKey, locatorJson });
 export const locatorHealthList = (limit?: number) =>
   call<ElementHealthDto[]>('locator_health_list', { limit: limit ?? 50 });
-export const importPreviewSide = (content: string) =>
-  call<ImportPreviewDto>('import_preview_side', { content });
+export const importPreviewSide = (content: string, filePath?: string | null) =>
+  call<ImportPreviewDto>('import_preview_side', { content, filePath: filePath ?? null });
 export const importPreviewKatalon = (name: string, content: string) =>
   call<ImportPreviewDto>('import_preview_katalon', { name, content });
+export const importPreviewKatalonFolder = (folderPath: string) =>
+  call<ImportPreviewDto>('import_preview_katalon_folder', { folderPath });
+export const importCommitKatalonFolder = (
+  folderPath: string,
+  overwrite: Record<string, boolean>,
+) => call<ImportCommitSummaryDto>('import_commit_katalon_folder', { folderPath, overwrite });
+export const importPreviewSeleniumCode = (
+  language: SeleniumCodeLanguage,
+  name: string,
+  content: string,
+  filePath?: string | null,
+) =>
+  call<ImportPreviewDto>('import_preview_selenium_code', {
+    language,
+    name,
+    content,
+    filePath: filePath ?? null,
+  });
 export const importCommit = (
-  kind: 'side' | 'katalon',
+  kind: ImportKind,
   name: string | null,
   content: string,
   overwrite: Record<string, boolean>,
-) => call<ImportCommitSummaryDto>('import_commit', { kind, name, content, overwrite });
+  filePath?: string | null,
+) =>
+  call<ImportCommitSummaryDto>('import_commit', {
+    kind,
+    name,
+    content,
+    overwrite,
+    filePath: filePath ?? null,
+  });
+export const exportKatalonProject = (destDir: string) =>
+  call<MigrationExportSummaryDto>('export_katalon_project', { destDir });
+export const exportSideFile = (destFile: string) =>
+  call<SideExportSummaryDto>('export_side_file', { destFile });
 export const exportSnippet = (testPath: string, language: 'playwright-ts' | 'selenium-py') =>
   call<SnippetExport>('export_snippet', { testPath, language });
 export const workspaceExportZip = (outPath: string) =>

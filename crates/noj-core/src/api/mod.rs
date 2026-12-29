@@ -18,6 +18,7 @@ pub mod query_sync;
 pub mod response;
 pub mod schema;
 pub mod secrets;
+pub mod signing;
 pub mod url_validation;
 pub mod vars;
 
@@ -38,7 +39,8 @@ pub use implicit_headers::{
     resolve_implicit_headers, ImplicitHeaderAction, ResolvedImplicitHeader, DEFAULT_USER_AGENT,
 };
 pub use inheritance::{
-    resolve_effective_auth, resolve_effective_headers, EffectiveHeader, InheritedSource,
+    resolve_effective_auth, resolve_effective_headers, resolve_effective_signature,
+    EffectiveHeader, InheritedSource,
 };
 pub use json_cst::{parse_json_cst, pretty_print_cst, JsonCst, JsonCstError, JsonNode};
 pub use method::{validate_http_method, STANDARD_HTTP_METHODS};
