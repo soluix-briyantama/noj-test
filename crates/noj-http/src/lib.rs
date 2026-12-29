@@ -1,6 +1,7 @@
 //! Outbound HTTP/1.1 and HTTP/2 adapter behind `noj_http::port::HttpEngine`.
 #![forbid(unsafe_code)]
 
+pub mod audit;
 pub mod decoders;
 pub mod fake;
 pub mod http1;

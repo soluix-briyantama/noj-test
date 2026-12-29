@@ -11,6 +11,7 @@ pub mod inheritance;
 pub mod json_cst;
 pub mod method;
 pub mod naming;
+pub mod network_policy;
 pub mod path_variables;
 pub mod query;
 pub mod query_sync;
@@ -42,6 +43,9 @@ pub use inheritance::{
 pub use json_cst::{parse_json_cst, pretty_print_cst, JsonCst, JsonCstError, JsonNode};
 pub use method::{validate_http_method, STANDARD_HTTP_METHODS};
 pub use naming::{resolve_case_collision, safe_filename, MAX_SAFE_FILENAME_LEN};
+pub use network_policy::{
+    is_loopback_host, DefaultOutboundPolicy, NetworkPurpose, OutboundDecision, OutboundPolicy,
+};
 pub use path_variables::{extract_path_variables, substitute_path_variables};
 pub use query::{eval_jsonpath_cst, eval_xpath_simple};
 pub use query_sync::{parse_query_params, sync_query_params_to_url};

@@ -11,7 +11,9 @@ All YAML files use `schemaVersion: 1` and camelCase keys. Unknown keys are prese
   elements/                # Shared element repositories: elements/<file>.yml (referenced as <file>.<name>)
   suites/                  # Suite definitions: suites/<name>.yml
   environments/            # Environment overrides: environments/<name>.yml
-  data/                    # Optional CSV/JSON data-driven test files
+  collections/             # API collections, folders (_folder.yml), and requests (collections/<col>/.../<req>.yml)
+  catalog/                 # API catalog / OpenAPI definitions
+  data/                    # Optional CSV, JSON, or Excel .xlsx data-driven files (select sheet via file.xlsx#SheetName)
   baselines/               # Visual diff baseline PNGs for screenshotMatches assertions
   .noj-test/               # Local run history, SQLite DB, traces, artifacts (gitignore this folder)
 ```
@@ -127,7 +129,7 @@ loginRateLimit:
 
 ## Actions (`ActionKind`, 24 total)
 
-Step fields: `id` (required string), `action` (required `ActionKind`), `target` (optional `{ element }` or `{ locators: [...] }`), `value` (optional scalar string/number/bool), `options` (optional map), `enabled` (optional bool, default `true`).
+Step fields: `id` (required string), `action` (required `ActionKind`), `target` (optional `{ element }` or `{ locators: [...] }`), `value` (optional scalar string/number/bool), `options` (optional map), `enabled` (optional bool, default `true`), `optional` (optional bool, default `false` — non-fatal on failure), `when` (optional conditional guard: `{ visible: "<element>", timeout?: <ms> }`, `{ exists: "<element>", timeout?: <ms> }`, or `{ variable: "<name>", equals: "<value>" }`).
 
 | Action | Target Required | Purpose |
 |---|---|---|

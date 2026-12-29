@@ -24,6 +24,7 @@ E00 → E01 → E02 → E03 (membutuhkan E04) → E08 secrets → E06 → E05 (b
 | 2 | E08 S02-S06, E07 S04-S06, E09, E10, E15 S03-S04, S06 | scheduler `noj-engine`, `noj-cli`, penulis laporan | GUI = hasil CLI; laporan dapat diekspor; pass rate >= 95% / 20 run |
 | 3 | E12, E11, E04 S06, E03 S06, E15 S05 | `noj-core::heal`, `noj-core::import`, `noj-driver::webdriver` | Healing membutuhkan persetujuan pengguna; Firefox via WebDriver; impor `.side` |
 | 4 | E13 | `noj-engine` + `rquickjs` di balik feature | Batas sandbox script diterapkan |
+| 5A | E18–E27, #461, #462 | `noj-core::api`, `noj-http`, `noj-store`, `noj-engine`, `noj-cli`, `src-tauri`, `ui/src/lib/api/` | API Core (Request Builder, Response Viewer, Variables, Collections YAML, History, Secrets/Vault, Auth, Workbench UX), installer modular & mode switcher, langkah `optional`/`when` (#461), data Excel `.xlsx` (#462) |
 
 ## 4. Daftar periksa per fase
 
@@ -59,6 +60,16 @@ E00 → E01 → E02 → E03 (membutuhkan E04) → E08 secrets → E06 → E05 (b
 ### Fase 3 / 4
 - [x] Healing, adapter WebDriver (Firefox & Safari), impor `.side` dan Katalon (best-effort; OP-6 ditunda), perbandingan screenshot, `captcha-gate` (OP-4, OP-6, OP-8 diputuskan; lihat bagian 5)
 - [x] Sandbox script (`rquickjs` di balik feature `scripting`), mode terbatas & trust fingerprint, `--allow-scripts` CLI, visibilitas editor & laporan (E13; Q-02, SEC-57, banner copy diputuskan)
+
+### Fase 5A
+- [x] Fondasi API, installer modular, mode switcher, dan flag CLI `--allow-all-modules` / `--module <web|api>` (E18)
+- [x] Engine HTTP native (`noj-http`), pengaturan request, header implisit, dan pembatalan/stream budget (E19)
+- [x] Request Builder & format body (`MethodSelect`, `UrlInput`, `BodyPanel`, `AuthTab`, `SendControls`, `DocsTab`) (E20, E26)
+- [x] Response Viewer (JSON/Tree/Raw/HTML sandboxed/Media/Timeline), spooling & charset respons besar, serta `RawRequestPanel` dengan masking & banner AD2a (E21)
+- [x] Variabel API, resolusi cakupan AD5, lingkungan terproteksi (`ProtectedConfirmDialog`), dan ekstraksi respons (E22)
+- [x] Koleksi workspace YAML deterministik (`collections/`, `catalog/`), riwayat permintaan SQLite, dialog konflik eksternal (`ExternalConflictDialog`), serta vault rahasia & siklus hidup data (E23, E24, E25)
+- [x] UX Workbench (`TabBar`, `CommandPalette`, `ShortcutsSettings`, `ErrorPresenter`) serta audit WCAG 2.2 AA & alur offline inti (E27)
+- [x] Langkah `optional: true` dan kondisional `when` (`visible` / `exists` / `variable`) (#461), serta run berbasis data Excel `.xlsx#SheetName` (#462)
 
 ## 5. Dependensi dan blocker
 

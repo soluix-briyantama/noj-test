@@ -4,6 +4,15 @@
 - **Clap display name**: `noj-cli` (`--help` prints `noj-cli`)
 - **Subcommands**: `list`, `validate`, `run` (a subcommand is required)
 
+## Global Module Flags
+
+These flags apply to all subcommands (`list`, `validate`, `run`) when a module is disabled in `modules.json`:
+
+| Flag | Value | Default | Description |
+|---|---|---|---|
+| `--allow-all-modules` | *(flag)* | `false` | Allow running commands for modules disabled in `modules.json` |
+| `--module` | `web` \| `api` | — | Explicitly allow running a specific module (`web` or `api`) |
+
 ## Subcommands
 
 ### `noj-cli list <workspace>`
@@ -33,7 +42,7 @@ Runs a single test, a named suite, or all tests matching a tag expression.
 | `--tag` | `EXPR` | — | Tag expression (`AND`/`&&`/space/comma, `OR`/`\|\|`, `!tag`/`NOT tag`) |
 | `--env` | `NAME` | Workspace/suite default | Environment name from `environments/<name>.yml` |
 | `--profile` | `NAME` | Suite `profile`, else workspace `defaultProfile` | Inline profile name from `noj-test.workspace.yml` (`headless` defaults to `true` in CLI unless explicitly `false` in the profile) |
-| `--data` | `PATH` | — | Workspace-relative CSV or JSON data file for data-driven rows |
+| `--data` | `PATH` | — | Workspace-relative CSV, JSON, or Excel `.xlsx` data file for data-driven rows (append `#SheetName`, e.g. `data/uat.xlsx#Scenarios`, to select a specific sheet) |
 | `--workers` | `N` | Suite `workers` / auto | Max parallel workers (`u32`) for `--suite` / `--tag` runs |
 | `--var` | `KEY=VALUE` | — | CLI variable override (repeatable; highest precedence) |
 | `--record-video` | *(flag)* | `false` | Record video on failure via local `ffmpeg`. Secrets are hidden in the video; if one cannot be hidden, no video is saved |
