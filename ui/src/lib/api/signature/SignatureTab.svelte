@@ -12,6 +12,7 @@
   import SignatureProfileEditor from './SignatureProfileEditor.svelte';
   import SignatureSelfTestModal from './SignatureSelfTestModal.svelte';
   import SignatureTemplateGallery from './SignatureTemplateGallery.svelte';
+  import SignatureVerifyPanel from './SignatureVerifyPanel.svelte';
   import {
     defaultSignatureProfileSpec,
     extractInlineSpec,
@@ -34,6 +35,7 @@
     variables?: string[];
     secretNames?: string[];
     disabled?: boolean;
+    latestHistoryId?: string | null;
   }
 
   let {
@@ -50,7 +52,10 @@
     variables = [],
     secretNames = [],
     disabled = false,
+    latestHistoryId = null,
   }: Props = $props();
+
+  let subTab = $state<'configure' | 'verify'>('configure');
 
   let profiles = $state<SignatureProfileSummaryDto[]>([]);
   let loadedProfileSpec = $state<SignatureProfileSpec | null>(null);
@@ -293,6 +298,31 @@
     </div>
   </div>
 
+  <div class="sig-subtabs" role="tablist" aria-label={t('signature.modeLabel')}>
+    <button
+      type="button"
+      role="tab"
+      class="sig-subtab-btn"
+      class:active={subTab === 'configure'}
+      aria-selected={subTab === 'configure'}
+      data-testid="sig-subtab-configure"
+      onclick={() => (subTab = 'configure')}
+    >
+      {t('signature.subtabConfigure')}
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="sig-subtab-btn"
+      class:active={subTab === 'verify'}
+      aria-selected={subTab === 'verify'}
+      data-testid="sig-subtab-verify"
+      onclick={() => (subTab = 'verify')}
+    >
+      {t('signature.subtabVerify')}
+    </button>
+  </div>
+
   {#if statusNotice}
     <div class="sig-notice" role="status" data-testid="sig-status-notice">{statusNotice}</div>
   {/if}
@@ -300,7 +330,17 @@
     <div class="sig-error" role="alert" data-testid="sig-error">{errorMessage}</div>
   {/if}
 
-  {#if attachment.type === 'inherit'}
+  {#if subTab === 'verify'}
+    <SignatureVerifyPanel
+      {method}
+      {url}
+      {headers}
+      body={bodyJson ?? bodyRaw ?? ''}
+      {envName}
+      spec={activeSpec}
+      {latestHistoryId}
+    />
+  {:else if attachment.type === 'inherit'}
     <p class="sig-hint" data-testid="sig-inherit-hint">{t('signature.inheritHint')}</p>
   {:else if attachment.type === 'disabled'}
     <p class="sig-hint" data-testid="sig-disabled-hint">{t('signature.disabledHint')}</p>
@@ -400,7 +440,7 @@
     </div>
   {/if}
 
-  {#if activeSpec}
+  {#if subTab === 'configure' && activeSpec}
     <SignatureProfileEditor
       spec={activeSpec}
       onChange={handleSpecChange}
@@ -462,6 +502,26 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+  }
+  .sig-subtabs {
+    display: flex;
+    gap: var(--space-1);
+    border-bottom: 1px solid var(--border-soft);
+    padding-bottom: var(--space-1);
+  }
+  .sig-subtab-btn {
+    border: 1px solid var(--btn-border);
+    background: var(--btn-bg);
+    color: var(--btn-fg);
+    border-radius: var(--radius-sm);
+    padding: 4px var(--space-2);
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+  .sig-subtab-btn.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
   }
   .sig-mode-label {
     display: inline-flex;

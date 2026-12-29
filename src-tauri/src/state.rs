@@ -37,6 +37,8 @@ pub struct AppState {
     pub modules_override: Arc<Mutex<Option<ActiveModules>>>,
     /// In-flight API send cancellation tokens keyed by `send_id`.
     pub api_sends: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    /// In-flight signature variant probe cancellation tokens keyed by `probe_id`.
+    pub signature_probes: Arc<Mutex<HashMap<String, CancellationToken>>>,
     /// >5 MiB response body disk spool for paginated reads and streaming save.
     pub response_spool: Arc<ResponseSpool>,
     /// Application data directory (`app.path().app_data_dir()`).

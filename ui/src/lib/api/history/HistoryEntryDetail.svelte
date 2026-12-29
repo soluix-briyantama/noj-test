@@ -1,6 +1,11 @@
 <script lang="ts">
+  import StatusBadge from '../../components/StatusBadge.svelte';
+  import { t } from '../../i18n/i18n.svelte';
+  import ComponentDiffPanel from '../signature/ComponentDiffPanel.svelte';
+  import DiagnosticsPanel from '../signature/DiagnosticsPanel.svelte';
+  import SignatureDiffView from '../signature/SignatureDiffView.svelte';
   import { formatBytes } from '../types';
-  import { maskHistoryHeader, type HistoryEntry } from './types';
+  import { maskHistoryHeader, parseVerificationRecord, type HistoryEntry } from './types';
 
   interface Props {
     entry: HistoryEntry;
@@ -9,6 +14,7 @@
   let { entry }: Props = $props();
 
   let requestLine = $derived(`${entry.method} ${entry.url} ${entry.httpVersion ?? 'HTTP/1.1'}`);
+  let verification = $derived(parseVerificationRecord(entry.verificationJson));
 </script>
 
 <section class="history-detail" aria-label="History Entry Details" data-testid="history-entry-detail">
@@ -69,6 +75,51 @@
       <pre class="code-box mono">{entry.responseBody}</pre>
     {/if}
   </div>
+
+  {#if verification}
+    <div class="block" data-testid="history-verification-detail">
+      <div class="verify-head">
+        <h3 class="block-title">{t('history.verificationSection')}</h3>
+        <StatusBadge
+          state={verification.verdict === 'match' ? 'success' : 'error'}
+          label={verification.verdict === 'match'
+            ? t('history.verificationMatch')
+            : t('history.verificationMismatch')}
+        />
+      </div>
+
+      <div class="summary-pills">
+        <span class="pill">{t('history.verificationMode', { mode: verification.mode })}</span>
+        {#if verification.verifiedAt}
+          <span class="pill">{t('history.verificationAt', { time: verification.verifiedAt })}</span>
+        {/if}
+      </div>
+
+      <table class="hdr-table mono">
+        <tbody>
+          <tr>
+            <td class="hdr-name">{t('history.verificationComputedSig')}</td>
+            <td class="hdr-value">{verification.report.computedSignature}</td>
+          </tr>
+          {#if verification.report.expectedSignature}
+            <tr>
+              <td class="hdr-name">{t('history.verificationExpectedSig')}</td>
+              <td class="hdr-value">{verification.report.expectedSignature}</td>
+            </tr>
+          {/if}
+        </tbody>
+      </table>
+
+      <SignatureDiffView
+        stringDiff={verification.report.stringDiff ?? null}
+        signatureDiff={verification.report.signatureDiff ?? null}
+      />
+
+      <ComponentDiffPanel rows={verification.report.componentDiffs ?? []} />
+
+      <DiagnosticsPanel report={verification.report} probe={verification.probe ?? null} />
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -140,6 +191,13 @@
   .hdr-name {
     color: var(--muted);
     width: 32%;
+  }
+
+  .verify-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
   }
 
   .hdr-value {

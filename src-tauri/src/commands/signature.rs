@@ -2,10 +2,12 @@
 //! and built-in RFC / BI SNAP self-test vector IPC commands (`E29`, `#832`, `#852`, `#857`, `#866`).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use noj_core::api::schema::{ApiRequestFile, KeyValueRow, RequestBodySpec};
+use noj_core::api::secrets::SecretRedactor;
 use noj_core::api::signing::{
     built_in_signature_templates, compute_hash, compute_hmac, compute_rsa_pkcs1_v15,
     encode_signature, extract_rsa_public_key_der, find_signature_template, format_timestamp,
@@ -14,28 +16,41 @@ use noj_core::api::signing::{
     SigningRequestContext, SigningSecretInput,
 };
 use noj_core::api::vars::ApiVarScope;
+use noj_core::api::verification::{
+    variation_matrix_docs, ExpectedVerificationInput, ProbeReport, VerificationReport,
+    VerificationVerdict,
+};
 use noj_core::api::AuthConfig;
 use noj_core::{ErrorCode, SecretStore, WorkspaceId};
 use noj_engine::api::pipeline::{FullSendInput, PipelinePrepareError};
 use noj_engine::api::signature::{
     validate_signature_profile, SignaturePreviewReport, SignatureService, SignatureValidationIssue,
 };
-use noj_store::{
-    delete_signature_private_key, import_signature_private_key, SignatureProfileRepo,
-    WorkspaceRoot, SIG_SECRET_SCOPE,
+use noj_engine::api::verification::{
+    format_verification_diff_text, run_cancellable_probe, verify_request_signature,
+    VerificationHistoryRecorder,
 };
+use noj_store::{
+    delete_signature_private_key, import_signature_private_key, open_workspace_db, ApiHistoryStore,
+    SignatureProfileRepo, WorkspaceRoot, SIG_SECRET_SCOPE,
+};
+use tauri::ipc::Channel;
 use tauri::State;
+use tokio_util::sync::CancellationToken;
 
 use crate::dto::{
-    IpcError, SelfTestVectorResultDto, SignatureKeyMetaDto, SignaturePreviewDto,
-    SignaturePreviewRequestDto, SignatureProfileDto, SignatureProfileInputDto,
-    SignatureProfilePageDto, SignatureProfileSummaryDto, SignatureResolvedComponentDto,
-    SignatureSecretRefDto, SignatureTemplateDto,
+    ChecklistItemDto, ClockSkewHintDto, DimensionDeltaDto, IpcError, ProbeMatchDto, ProbeReportDto,
+    SelfTestVectorResultDto, SignatureKeyMetaDto, SignaturePreviewDto, SignaturePreviewRequestDto,
+    SignatureProbeEventDto, SignatureProbeStartRequestDto, SignatureProfileDto,
+    SignatureProfileInputDto, SignatureProfilePageDto, SignatureProfileSummaryDto,
+    SignatureResolvedComponentDto, SignatureSecretRefDto, SignatureTemplateDto,
+    SignatureVerifyRequestDto, VariationDimensionDocDto, VerificationReportDto,
 };
 use crate::state::AppState;
 
 const DEFAULT_PROFILE_LIST_LIMIT: u32 = 50;
 const MAX_PROFILE_LIST_LIMIT: u32 = 500;
+static PROBE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 // Test-only 2048-bit RSA private key (PKCS#8 unencrypted) used exclusively for
 // deterministic in-process RSA PKCS#1 v1.5 and BI SNAP asymmetric self-test vectors.
@@ -877,6 +892,388 @@ pub(crate) fn run_self_test_vectors() -> Vec<SelfTestVectorResultDto> {
 
     results.push(bi_snap_symmetric_vector());
     results
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_verification_send_input(
+    current: &Mutex<Option<noj_store::OpenWorkspace>>,
+    secrets: &dyn SecretStore,
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: String,
+    env_name: Option<&str>,
+    spec: SignatureProfileSpec,
+) -> FullSendInput {
+    let mut req_file = ApiRequestFile::new("verify", "verify", method, url);
+    req_file.headers = headers
+        .into_iter()
+        .map(|(key, value)| KeyValueRow::new(key, value))
+        .collect();
+    req_file.body = if body.is_empty() {
+        RequestBodySpec::None
+    } else {
+        RequestBodySpec::Raw {
+            content: body,
+            content_type: None,
+        }
+    };
+
+    let mut scope = ApiVarScope::default();
+    let mut secret_values = BTreeMap::new();
+
+    if let Ok(guard) = lock(current) {
+        if let Some(ws) = guard.as_ref() {
+            let ws_id = ws.info().id;
+            if let Some(env) = env_name {
+                if let Ok(env_file) = ws.read_environment(env) {
+                    scope.env_initial = env_file.variables;
+                    if let Some(id) = &ws_id {
+                        for secret_name in env_file.secrets {
+                            if let Ok(Some(sec)) = secrets.get(id, env, &secret_name) {
+                                scope
+                                    .env_secrets
+                                    .insert(secret_name, sec.expose().to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(id) = ws_id {
+                let alg_secret_ref = match &spec.algorithm {
+                    SignatureAlgorithm::Hmac { secret_ref, .. } => Some(secret_ref),
+                    SignatureAlgorithm::RsaPkcs1v15 {
+                        private_key_ref, ..
+                    } => Some(private_key_ref),
+                    SignatureAlgorithm::Custom { secret_ref, .. } => secret_ref.as_ref(),
+                };
+                if let Some(sr) = alg_secret_ref {
+                    if let Some(val) =
+                        lookup_signing_secret(secrets, &id, sr.scope.as_deref(), env_name, &sr.name)
+                    {
+                        secret_values.insert(sr.name.clone(), val);
+                    }
+                }
+            }
+        }
+    }
+
+    FullSendInput {
+        request: req_file,
+        scope,
+        auth_resolved: AuthConfig::None,
+        signature_resolved: Some(spec),
+        secret_values,
+        confirm_unresolved: true,
+        dyn_seed: 1,
+    }
+}
+
+fn map_verification_report_to_dto(
+    report: VerificationReport,
+) -> Result<VerificationReportDto, IpcError> {
+    let verdict = match report.verdict {
+        VerificationVerdict::Match => "match".to_owned(),
+        VerificationVerdict::Mismatch => "mismatch".to_owned(),
+    };
+    let string_diff = report
+        .string_diff
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|e| IpcError::new(ErrorCode::Internal, format!("serialize stringDiff: {e}")))?;
+    let signature_diff = report
+        .signature_diff
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|e| IpcError::new(ErrorCode::Internal, format!("serialize signatureDiff: {e}")))?;
+    let mut component_diffs = Vec::with_capacity(report.component_diffs.len());
+    for row in report.component_diffs {
+        component_diffs.push(serde_json::to_value(row).map_err(|e| {
+            IpcError::new(ErrorCode::Internal, format!("serialize componentDiff: {e}"))
+        })?);
+    }
+    let clock_skew = report.clock_skew.map(|s| ClockSkewHintDto {
+        expected_raw: s.expected_raw,
+        actual_raw: s.actual_raw,
+        delta_seconds: s.delta_seconds,
+    });
+    let checklist = report
+        .checklist
+        .into_iter()
+        .map(|item| {
+            let kind = serde_json::to_value(item.kind)
+                .ok()
+                .and_then(|v| v.as_str().map(ToOwned::to_owned))
+                .unwrap_or_else(|| format!("{:?}", item.kind));
+            ChecklistItemDto {
+                kind,
+                title: item.title,
+                evidence: item.evidence,
+            }
+        })
+        .collect();
+
+    Ok(VerificationReportDto {
+        verdict,
+        mode: report.mode,
+        computed_signature: report.computed_signature,
+        expected_signature: report.expected_signature,
+        computed_signing_string: report.computed_signing_string,
+        expected_signing_string: report.expected_signing_string,
+        string_diff,
+        signature_diff,
+        component_diffs,
+        clock_skew,
+        checklist,
+    })
+}
+
+fn map_probe_report_to_dto(report: ProbeReport) -> ProbeReportDto {
+    ProbeReportDto {
+        attempted: report.attempted,
+        total_applicable: report.total_applicable,
+        limit: report.limit,
+        limit_reached: report.limit_reached,
+        cancelled: report.cancelled,
+        matches: report
+            .matches
+            .into_iter()
+            .map(|m| ProbeMatchDto {
+                distance: m.distance,
+                differing_dimensions: m
+                    .differing_dimensions
+                    .into_iter()
+                    .map(|d| DimensionDeltaDto {
+                        dimension: d.dimension,
+                        baseline: d.baseline,
+                        matched: d.matched,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+#[tauri::command]
+pub async fn signature_verify(
+    state: State<'_, AppState>,
+    request: SignatureVerifyRequestDto,
+) -> Result<VerificationReportDto, IpcError> {
+    let current = Arc::clone(&state.current);
+    let secrets = Arc::clone(&state.secrets);
+    blocking(move || {
+        let spec = parse_spec_value(request.spec)?;
+        if let Err(issues) = validate_signature_profile(&spec) {
+            return Err(validation_issues_error(issues));
+        }
+        let expected: ExpectedVerificationInput = serde_json::from_value(request.expected)
+            .map_err(|e| {
+                IpcError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("invalid expected verification input: {e}"),
+                )
+            })?;
+        let utc_millis = request.utc_millis.unwrap_or_else(now_utc_millis);
+        let input = build_verification_send_input(
+            &current,
+            secrets.as_ref(),
+            request.method,
+            request.url,
+            request.headers,
+            request.body,
+            request.env_name.as_deref(),
+            spec,
+        );
+        let report = verify_request_signature(
+            &input,
+            &expected,
+            request.expected_timestamp_hint.as_deref(),
+            utc_millis,
+        )
+        .map_err(map_pipeline_error)?;
+        map_verification_report_to_dto(report)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn signature_probe_start(
+    state: State<'_, AppState>,
+    request: SignatureProbeStartRequestDto,
+    on_event: Channel<SignatureProbeEventDto>,
+) -> Result<String, IpcError> {
+    let spec = parse_spec_value(request.spec)?;
+    if let Err(issues) = validate_signature_profile(&spec) {
+        return Err(validation_issues_error(issues));
+    }
+
+    let limit = match request.limit {
+        Some(l) => l.clamp(1, 10_000) as usize,
+        None => state
+            .settings
+            .get()
+            .map(|s| s.effective_probe_attempt_limit())
+            .unwrap_or(1200) as usize,
+    };
+
+    let probe_id = format!("probe-{}", PROBE_SEQ.fetch_add(1, Ordering::Relaxed));
+    let cancel = CancellationToken::new();
+    {
+        let mut guard = lock(&state.signature_probes)?;
+        guard.insert(probe_id.clone(), cancel.clone());
+    }
+
+    let current = Arc::clone(&state.current);
+    let secrets = Arc::clone(&state.secrets);
+    let probes = Arc::clone(&state.signature_probes);
+    let probe_id_task = probe_id.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let utc_millis = request.utc_millis.unwrap_or_else(now_utc_millis);
+        let input = build_verification_send_input(
+            &current,
+            secrets.as_ref(),
+            request.method,
+            request.url,
+            request.headers,
+            request.body,
+            request.env_name.as_deref(),
+            spec,
+        );
+
+        let result = run_cancellable_probe(
+            &input,
+            &request.expected_signature,
+            limit,
+            utc_millis,
+            cancel,
+            &|ev| {
+                let _ = on_event.send(SignatureProbeEventDto::Progress {
+                    probe_id: probe_id_task.clone(),
+                    attempted: ev.attempted,
+                    total: ev.total,
+                });
+            },
+        );
+
+        if let Ok(mut guard) = probes.lock() {
+            guard.remove(&probe_id_task);
+        }
+
+        match result {
+            Ok(report) => {
+                let _ = on_event.send(SignatureProbeEventDto::Done {
+                    probe_id: probe_id_task,
+                    report: map_probe_report_to_dto(report),
+                });
+            }
+            Err(err) => {
+                let _ = on_event.send(SignatureProbeEventDto::Error {
+                    probe_id: probe_id_task,
+                    message: err.to_string(),
+                });
+            }
+        }
+    });
+
+    Ok(probe_id)
+}
+
+#[tauri::command]
+pub async fn signature_probe_cancel(
+    state: State<'_, AppState>,
+    probe_id: String,
+) -> Result<bool, IpcError> {
+    let guard = lock(&state.signature_probes)?;
+    if let Some(token) = guard.get(&probe_id) {
+        token.cancel();
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub async fn signature_diff_copy_text(
+    report: serde_json::Value,
+    probe: Option<serde_json::Value>,
+) -> Result<String, IpcError> {
+    blocking(move || {
+        let parsed_report: VerificationReport = serde_json::from_value(report).map_err(|e| {
+            IpcError::new(
+                ErrorCode::InvalidArgument,
+                format!("invalid verification report: {e}"),
+            )
+        })?;
+        let parsed_probe: Option<ProbeReport> =
+            probe.map(serde_json::from_value).transpose().map_err(|e| {
+                IpcError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("invalid probe report: {e}"),
+                )
+            })?;
+        let redactor = SecretRedactor::new(std::iter::empty::<&str>());
+        Ok(format_verification_diff_text(
+            &parsed_report,
+            parsed_probe.as_ref(),
+            &redactor,
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn signature_variation_matrix_docs() -> Result<Vec<VariationDimensionDocDto>, IpcError> {
+    Ok(variation_matrix_docs()
+        .into_iter()
+        .map(|d| VariationDimensionDocDto {
+            name: d.name,
+            variants: d.variants,
+            count: d.count,
+            description: d.description,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn signature_probe_limit_get(state: State<'_, AppState>) -> Result<u32, IpcError> {
+    let settings = Arc::clone(&state.settings);
+    blocking(move || Ok(settings.get()?.effective_probe_attempt_limit())).await
+}
+
+#[tauri::command]
+pub async fn signature_probe_limit_set(
+    state: State<'_, AppState>,
+    limit: u32,
+) -> Result<u32, IpcError> {
+    let settings = Arc::clone(&state.settings);
+    blocking(move || Ok(settings.set_signature_probe_attempt_limit(limit)?)).await
+}
+
+#[tauri::command]
+pub async fn api_history_attach_verification(
+    state: State<'_, AppState>,
+    history_id: String,
+    verification_json: String,
+) -> Result<bool, IpcError> {
+    let root = current_workspace_root(&state.current)?;
+    blocking(move || {
+        serde_json::from_str::<serde_json::Value>(&verification_json).map_err(|e| {
+            IpcError::new(
+                ErrorCode::InvalidArgument,
+                format!("verification_json must be valid JSON: {e}"),
+            )
+        })?;
+        let redactor = SecretRedactor::new(std::iter::empty::<&str>());
+        let scrubbed = VerificationHistoryRecorder::scrub_json(&verification_json, &redactor);
+        let mut conn = open_workspace_db(&root)?;
+        Ok(ApiHistoryStore::attach_verification(
+            &mut conn,
+            &history_id,
+            &scrubbed,
+        )?)
+    })
+    .await
 }
 
 #[cfg(test)]

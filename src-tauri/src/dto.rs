@@ -1539,6 +1539,9 @@ pub struct HistoryEntryDto {
     pub response_size_bytes: u64,
     pub pinned: bool,
     pub created_at: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub verification_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1750,4 +1753,150 @@ pub struct SelfTestVectorResultDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureVerifyRequestDto {
+    pub method: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub env_name: Option<String>,
+    #[ts(type = "unknown")]
+    pub spec: serde_json::Value,
+    #[ts(type = "unknown")]
+    pub expected: serde_json::Value,
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_timestamp_hint: Option<String>,
+    #[serde(default)]
+    #[ts(optional, type = "number | null")]
+    pub utc_millis: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClockSkewHintDto {
+    pub expected_raw: String,
+    pub actual_raw: String,
+    #[ts(type = "number")]
+    pub delta_seconds: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ChecklistItemDto {
+    pub kind: String,
+    pub title: String,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct VerificationReportDto {
+    pub verdict: String,
+    pub mode: String,
+    pub computed_signature: String,
+    pub expected_signature: Option<String>,
+    pub computed_signing_string: String,
+    pub expected_signing_string: Option<String>,
+    #[ts(type = "unknown | null")]
+    pub string_diff: Option<serde_json::Value>,
+    #[ts(type = "unknown | null")]
+    pub signature_diff: Option<serde_json::Value>,
+    #[ts(type = "unknown[]")]
+    pub component_diffs: Vec<serde_json::Value>,
+    pub clock_skew: Option<ClockSkewHintDto>,
+    pub checklist: Vec<ChecklistItemDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureProbeStartRequestDto {
+    pub method: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub env_name: Option<String>,
+    #[ts(type = "unknown")]
+    pub spec: serde_json::Value,
+    pub expected_signature: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    #[ts(optional, type = "number | null")]
+    pub utc_millis: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DimensionDeltaDto {
+    pub dimension: String,
+    pub baseline: String,
+    pub matched: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProbeMatchDto {
+    pub distance: u8,
+    pub differing_dimensions: Vec<DimensionDeltaDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProbeReportDto {
+    pub attempted: usize,
+    pub total_applicable: usize,
+    pub limit: usize,
+    pub limit_reached: bool,
+    pub cancelled: bool,
+    pub matches: Vec<ProbeMatchDto>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum SignatureProbeEventDto {
+    #[serde(rename_all = "camelCase")]
+    Progress {
+        probe_id: String,
+        attempted: usize,
+        total: usize,
+    },
+    #[serde(rename_all = "camelCase")]
+    Done {
+        probe_id: String,
+        report: ProbeReportDto,
+    },
+    #[serde(rename_all = "camelCase")]
+    Error { probe_id: String, message: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct VariationDimensionDocDto {
+    pub name: String,
+    pub variants: Vec<String>,
+    pub count: usize,
+    pub description: String,
 }

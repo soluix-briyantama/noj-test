@@ -204,6 +204,7 @@ fn canary_secrets_zero_leak_in_sqlite_db_and_workspace_yaml() {
             response_size_bytes: entry.response_size_bytes,
             pinned: entry.pinned,
             created_at: entry.created_at.clone(),
+            verification_json: None,
         };
         ApiHistoryStore::insert(&mut guard, &row).map_err(|e| e.to_string())
     });
