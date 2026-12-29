@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { matchesStatusRange, type HistoryEntry, type StatusRangeFilter } from './types';
+  import StatusBadge from '../../components/StatusBadge.svelte';
+  import { t } from '../../i18n/i18n.svelte';
+  import {
+    matchesStatusRange,
+    parseVerificationRecord,
+    type HistoryEntry,
+    type StatusRangeFilter,
+  } from './types';
 
   interface Props {
     entries: HistoryEntry[];
@@ -98,8 +105,18 @@
   {#if filteredEntries.length === 0}
     <p class="empty" data-testid="history-empty">No history entries match the current filters.</p>
   {:else}
+    <div class="entry-header" aria-hidden="false" data-testid="history-column-headers">
+      <span class="col-method">Method</span>
+      <span class="col-status">Status</span>
+      <span class="col-url">URL</span>
+      <span class="col-verification" data-testid="history-col-verification">
+        {t('history.colVerification')}
+      </span>
+      <span class="col-meta">Time</span>
+    </div>
     <ul class="entry-list" data-testid="history-list">
       {#each filteredEntries as entry (entry.id)}
+        {@const verification = parseVerificationRecord(entry.verificationJson)}
         <li
           class="entry-row"
           class:selected={selectedId === entry.id}
@@ -115,6 +132,16 @@
               {entry.status ?? 'ERR'}
             </span>
             <span class="url">{entry.url}</span>
+            <span class="verification-cell" data-testid={`history-verification-${entry.id}`}>
+              {#if verification}
+                <StatusBadge
+                  state={verification.verdict === 'match' ? 'success' : 'error'}
+                  label={verification.verdict === 'match'
+                    ? t('history.verificationMatch')
+                    : t('history.verificationMismatch')}
+                />
+              {/if}
+            </span>
             <span class="meta">{entry.durationMs} ms</span>
             <span class="meta">{entry.timestamp}</span>
           </button>
@@ -229,6 +256,30 @@
   .btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  .entry-header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--meta);
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-label);
+  }
+
+  .col-method { min-width: 48px; }
+  .col-status { min-width: 34px; }
+  .col-url { flex: 1; }
+  .col-verification { min-width: 96px; }
+  .col-meta { min-width: 140px; text-align: right; }
+
+  .verification-cell {
+    min-width: 96px;
+    display: inline-flex;
+    align-items: center;
   }
 
   .entry-list {

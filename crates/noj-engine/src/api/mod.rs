@@ -6,6 +6,7 @@ pub mod history;
 pub mod pipeline;
 pub mod search;
 pub mod signature;
+pub mod verification;
 pub mod vfe;
 
 use std::sync::Arc;

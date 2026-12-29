@@ -13,7 +13,7 @@ import type { ApiRequestMetaDto } from './generated/ApiRequestMetaDto';
 import type { ApiWorkspaceIndexDto } from './generated/ApiWorkspaceIndexDto';
 import type { AppLogEntryDto } from './generated/AppLogEntryDto';
 import type { EffectiveVarDto } from './generated/EffectiveVarDto';
-import type { HistoryEntryDto } from './generated/HistoryEntryDto';
+import type { HistoryEntryDto as GeneratedHistoryEntryDto } from './generated/HistoryEntryDto';
 import type { PurgeSummaryDto } from './generated/PurgeSummaryDto';
 import type { HistorySearchDto } from './generated/HistorySearchDto';
 import type { ImplicitHeaderDto } from './generated/ImplicitHeaderDto';
@@ -101,6 +101,9 @@ export type NetworkRequestEntry = {
   durationMs?: number;
   error?: string;
   failed: boolean;
+};
+export type HistoryEntryDto = GeneratedHistoryEntryDto & {
+  verificationJson?: string | null;
 };
 export type Evidence = GeneratedEvidence & {
   pageTitle?: string | null;
@@ -269,6 +272,62 @@ export type SelfTestVectorResultDto = {
   actual: string;
   error?: string | null;
 };
+export type SignatureVerifyRequestDto = {
+  method: string;
+  url: string;
+  headers: [string, string][];
+  body: string;
+  envName?: string | null;
+  spec: unknown;
+  expected: unknown;
+  expectedTimestampHint?: string | null;
+  utcMillis?: number | null;
+};
+export type VerificationReportDto = {
+  verdict: 'match' | 'mismatch';
+  mode: string;
+  computedSignature: string;
+  expectedSignature: string | null;
+  computedSigningString: string;
+  expectedSigningString: string | null;
+  stringDiff: unknown | null;
+  signatureDiff: unknown | null;
+  componentDiffs: unknown[];
+  clockSkew: { expectedRaw: string; actualRaw: string; deltaSeconds: number } | null;
+  checklist: { kind: string; title: string; evidence: string }[];
+};
+export type SignatureProbeStartRequestDto = {
+  method: string;
+  url: string;
+  headers: [string, string][];
+  body: string;
+  envName?: string | null;
+  spec: unknown;
+  expectedSignature: string;
+  limit?: number | null;
+  utcMillis?: number | null;
+};
+export type ProbeReportDto = {
+  attempted: number;
+  totalApplicable: number;
+  limit: number;
+  limitReached: boolean;
+  cancelled: boolean;
+  matches: {
+    distance: number;
+    differingDimensions: { dimension: string; baseline: string; matched: string }[];
+  }[];
+};
+export type SignatureProbeEventDto =
+  | { kind: 'progress'; probeId: string; attempted: number; total: number }
+  | { kind: 'done'; probeId: string; report: ProbeReportDto }
+  | { kind: 'error'; probeId: string; message: string };
+export type VariationDimensionDocDto = {
+  name: string;
+  variants: string[];
+  count: number;
+  description: string;
+};
 export type ImportKind = 'side' | 'katalon' | 'selenium-py' | 'selenium-java';
 export type SeleniumCodeLanguage = 'python' | 'java';
 export type RunStartOpts = {
@@ -291,7 +350,6 @@ export type {
   ApiWorkspaceIndexDto,
   AppLogEntryDto,
   EffectiveVarDto,
-  HistoryEntryDto,
   PurgeSummaryDto,
   HistorySearchDto,
   ImplicitHeaderDto,
@@ -727,3 +785,37 @@ export const signatureTemplateList = () =>
   call<SignatureTemplateDto[]>('signature_template_list');
 export const signatureSelfTest = () =>
   call<SelfTestVectorResultDto[]>('signature_self_test');
+export const signatureVerify = (request: SignatureVerifyRequestDto) =>
+  call<VerificationReportDto>('signature_verify', { request });
+export const signatureProbeStart = (
+  request: SignatureProbeStartRequestDto,
+  onEvent: (ev: SignatureProbeEventDto) => void,
+) => {
+  const channel = new Channel<SignatureProbeEventDto>();
+  channel.onmessage = onEvent;
+  return call<string>('signature_probe_start', { request, onEvent: channel });
+};
+export const signatureProbeCancel = (probeId: string) =>
+  call<boolean>('signature_probe_cancel', { probeId });
+export const signatureDiffCopyText = (
+  report: unknown,
+  probe?: unknown | null,
+) =>
+  call<string>('signature_diff_copy_text', {
+    report,
+    probe: probe ?? null,
+  });
+export const signatureVariationMatrixDocs = () =>
+  call<VariationDimensionDocDto[]>('signature_variation_matrix_docs');
+export const signatureProbeLimitGet = () =>
+  call<number>('signature_probe_limit_get');
+export const signatureProbeLimitSet = (limit: number) =>
+  call<number>('signature_probe_limit_set', { limit });
+export const apiHistoryAttachVerification = (
+  historyId: string,
+  verificationJson: string,
+) =>
+  call<boolean>('api_history_attach_verification', {
+    historyId,
+    verificationJson,
+  });

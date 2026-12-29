@@ -19,6 +19,125 @@ export interface HistoryEntry {
   responseHeaders: HistoryHeader[];
   responseBody?: string | null;
   responseBodyStored: boolean;
+  verificationJson?: string | null;
+}
+
+export type HistoryRow = HistoryEntry;
+
+export type DiffSpanKind = 'equal' | 'removed' | 'added';
+
+export interface DiffSpan {
+  kind: DiffSpanKind;
+  text: string;
+}
+
+export interface CharDiff {
+  spans: DiffSpan[];
+  expectedVisible: string;
+  actualVisible: string;
+  equal: boolean;
+}
+
+export interface ComponentDiffRow {
+  index: number;
+  label: string;
+  expected?: string | null;
+  actual?: string | null;
+  equal: boolean;
+  diff?: CharDiff | null;
+  firstDiverging: boolean;
+}
+
+export interface ClockSkewHint {
+  expectedRaw: string;
+  actualRaw: string;
+  deltaSeconds: number;
+}
+
+export interface ChecklistItem {
+  kind: string;
+  title: string;
+  evidence: string;
+}
+
+export interface VerificationReportView {
+  verdict: 'match' | 'mismatch';
+  mode: string;
+  computedSignature: string;
+  expectedSignature?: string | null;
+  computedSigningString: string;
+  expectedSigningString?: string | null;
+  stringDiff?: CharDiff | null;
+  signatureDiff?: CharDiff | null;
+  componentDiffs: ComponentDiffRow[];
+  clockSkew?: ClockSkewHint | null;
+  checklist: ChecklistItem[];
+}
+
+export interface ProbeDimensionDelta {
+  dimension: string;
+  baseline: string;
+  matched: string;
+}
+
+export interface ProbeMatchView {
+  distance: number;
+  differingDimensions: ProbeDimensionDelta[];
+}
+
+export interface ProbeReportView {
+  attempted: number;
+  totalApplicable: number;
+  limit: number;
+  limitReached: boolean;
+  cancelled: boolean;
+  matches: ProbeMatchView[];
+}
+
+export interface VerificationHistoryRecord {
+  schemaVersion: number;
+  verdict: 'match' | 'mismatch';
+  mode: string;
+  verifiedAt: string;
+  report: VerificationReportView;
+  probe?: ProbeReportView | null;
+}
+
+export function formatVisibleWhitespace(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    if (ch === ' ') out += '·';
+    else if (ch === '\t') out += '→\t';
+    else if (ch === '\n') out += '↵\n';
+    else if (ch === '\r') out += '⏎';
+    else if (ch === '\u00A0') out += '␣';
+    else out += ch;
+  }
+  return out;
+}
+
+export function parseVerificationRecord(
+  json?: string | null,
+): VerificationHistoryRecord | null {
+  if (!json) return null;
+  try {
+    const raw = JSON.parse(json) as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object') return null;
+    const verdict = raw.verdict;
+    if (verdict !== 'match' && verdict !== 'mismatch') return null;
+    const report = raw.report as VerificationReportView | undefined;
+    if (!report || typeof report !== 'object') return null;
+    return {
+      schemaVersion: Number(raw.schemaVersion ?? raw.schema_version ?? 1),
+      verdict,
+      mode: String(raw.mode ?? report.mode ?? 'signatureOnly'),
+      verifiedAt: String(raw.verifiedAt ?? raw.verified_at ?? ''),
+      report,
+      probe: (raw.probe as ProbeReportView | null | undefined) ?? null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export type StatusRangeFilter = 'ALL' | '2xx' | '3xx' | '4xx' | '5xx' | 'error';

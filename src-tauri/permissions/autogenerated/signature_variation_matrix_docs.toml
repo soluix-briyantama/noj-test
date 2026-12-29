@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-signature-variation-matrix-docs"
+description = "Enables the signature_variation_matrix_docs command without any pre-configured scope."
+commands.allow = ["signature_variation_matrix_docs"]
+
+[[permission]]
+identifier = "deny-signature-variation-matrix-docs"
+description = "Denies the signature_variation_matrix_docs command without any pre-configured scope."
+commands.deny = ["signature_variation_matrix_docs"]

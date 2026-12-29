@@ -38,9 +38,22 @@ pub struct AppSettings {
     /// User override of installed modules (Option A modular install, E18-S02).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modules_override: Option<ActiveModules>,
+    /// Maximum signature variant probe attempts (`1..=10_000`, default `1200`, `#904`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_probe_attempt_limit: Option<u32>,
 }
 
 impl AppSettings {
+    pub const DEFAULT_PROBE_ATTEMPT_LIMIT: u32 = 1200;
+    pub const MIN_PROBE_ATTEMPT_LIMIT: u32 = 1;
+    pub const MAX_PROBE_ATTEMPT_LIMIT: u32 = 10_000;
+
+    pub fn effective_probe_attempt_limit(&self) -> u32 {
+        self.signature_probe_attempt_limit
+            .unwrap_or(Self::DEFAULT_PROBE_ATTEMPT_LIMIT)
+            .clamp(Self::MIN_PROBE_ATTEMPT_LIMIT, Self::MAX_PROBE_ATTEMPT_LIMIT)
+    }
+
     pub fn effective_modules(&self, installed: ActiveModules) -> ActiveModules {
         self.modules_override
             .filter(|m| m.is_valid())
@@ -128,6 +141,17 @@ impl AppSettingsStore {
         let mut settings = self.load()?;
         settings.set_modules_override(override_modules)?;
         self.save(settings)
+    }
+
+    pub fn set_signature_probe_attempt_limit(&self, limit: u32) -> Result<u32, StoreError> {
+        let clamped = limit.clamp(
+            AppSettings::MIN_PROBE_ATTEMPT_LIMIT,
+            AppSettings::MAX_PROBE_ATTEMPT_LIMIT,
+        );
+        let mut settings = self.load()?;
+        settings.signature_probe_attempt_limit = Some(clamped);
+        self.save(settings)?;
+        Ok(clamped)
     }
 }
 
@@ -256,5 +280,24 @@ mod tests {
         let cleared = store.get().unwrap();
         assert_eq!(cleared.modules_override, None);
         assert_eq!(cleared.effective_modules(installed), installed);
+    }
+
+    #[test]
+    fn signature_probe_attempt_limit_defaults_and_clamps() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = setup(dir.path());
+        assert_eq!(store.get().unwrap().effective_probe_attempt_limit(), 1200);
+
+        assert_eq!(store.set_signature_probe_attempt_limit(0).unwrap(), 1);
+        assert_eq!(store.get().unwrap().effective_probe_attempt_limit(), 1);
+
+        assert_eq!(
+            store.set_signature_probe_attempt_limit(99_999).unwrap(),
+            10_000
+        );
+        assert_eq!(store.get().unwrap().effective_probe_attempt_limit(), 10_000);
+
+        assert_eq!(store.set_signature_probe_attempt_limit(600).unwrap(), 600);
+        assert_eq!(store.get().unwrap().effective_probe_attempt_limit(), 600);
     }
 }

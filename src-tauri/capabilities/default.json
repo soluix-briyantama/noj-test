@@ -123,6 +123,14 @@
     "allow-signature-key-delete",
     "allow-signature-preview",
     "allow-signature-template-list",
-    "allow-signature-self-test"
+    "allow-signature-self-test",
+    "allow-signature-verify",
+    "allow-signature-probe-start",
+    "allow-signature-probe-cancel",
+    "allow-signature-diff-copy-text",
+    "allow-signature-variation-matrix-docs",
+    "allow-signature-probe-limit-get",
+    "allow-signature-probe-limit-set",
+    "allow-api-history-attach-verification"
   ]
 }

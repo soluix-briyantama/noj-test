@@ -97,6 +97,7 @@ fn main() {
                 installed_modules: state::load_installed_modules(),
                 modules_override: Arc::new(Mutex::new(None)),
                 api_sends: Arc::new(Mutex::new(HashMap::new())),
+                signature_probes: Arc::new(Mutex::new(HashMap::new())),
                 response_spool: Arc::new(ResponseSpool::new(&dir)),
                 app_data_dir: dir,
                 app_logs,
@@ -222,6 +223,14 @@ fn main() {
             signature_commands::signature_preview,
             signature_commands::signature_template_list,
             signature_commands::signature_self_test,
+            signature_commands::signature_verify,
+            signature_commands::signature_probe_start,
+            signature_commands::signature_probe_cancel,
+            signature_commands::signature_diff_copy_text,
+            signature_commands::signature_variation_matrix_docs,
+            signature_commands::signature_probe_limit_get,
+            signature_commands::signature_probe_limit_set,
+            signature_commands::api_history_attach_verification,
         ])
         .build(tauri::generate_context!());
     match result {

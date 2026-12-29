@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-signature-probe-cancel"
+description = "Enables the signature_probe_cancel command without any pre-configured scope."
+commands.allow = ["signature_probe_cancel"]
+
+[[permission]]
+identifier = "deny-signature-probe-cancel"
+description = "Denies the signature_probe_cancel command without any pre-configured scope."
+commands.deny = ["signature_probe_cancel"]

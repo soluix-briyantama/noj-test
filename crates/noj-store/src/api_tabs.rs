@@ -128,7 +128,7 @@ mod tests {
     fn test_conn() -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();
         let v = apply(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(v, 9);
+        assert_eq!(v, 10);
         conn
     }
 

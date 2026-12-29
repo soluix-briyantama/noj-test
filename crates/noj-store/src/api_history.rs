@@ -30,6 +30,7 @@ pub struct ApiHistoryEntry {
     pub response_size_bytes: u64,
     pub pinned: bool,
     pub created_at: String,
+    pub verification_json: Option<String>,
 }
 
 /// Filter and pagination parameters for `ApiHistoryStore::search`.
@@ -102,8 +103,8 @@ impl ApiHistoryStore {
                 id, method, url, status, duration_ms,
                 request_headers_json, raw_request_masked,
                 response_headers_json, response_body_masked,
-                response_size_bytes, pinned, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                response_size_bytes, pinned, created_at, verification_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 &entry.id,
                 &entry.method,
@@ -117,6 +118,7 @@ impl ApiHistoryStore {
                 size_i64,
                 pinned_i64,
                 &entry.created_at,
+                entry.verification_json.as_deref(),
             ],
         )
         .map_err(map_sqlite)?;
@@ -154,7 +156,8 @@ impl ApiHistoryStore {
             "SELECT h.id, h.method, h.url, h.status, h.duration_ms,
                     h.request_headers_json, h.raw_request_masked,
                     h.response_headers_json, h.response_body_masked,
-                    h.response_size_bytes, h.pinned, h.created_at
+                    h.response_size_bytes, h.pinned, h.created_at,
+                    h.verification_json
              FROM api_history h",
         );
         let mut conditions: Vec<String> = Vec::new();
@@ -218,7 +221,8 @@ impl ApiHistoryStore {
             "SELECT id, method, url, status, duration_ms,
                     request_headers_json, raw_request_masked,
                     response_headers_json, response_body_masked,
-                    response_size_bytes, pinned, created_at
+                    response_size_bytes, pinned, created_at,
+                    verification_json
              FROM api_history
              WHERE id = ?1",
             params![id],
@@ -226,6 +230,22 @@ impl ApiHistoryStore {
         )
         .optional()
         .map_err(map_sqlite)
+    }
+
+    /// Attaches a secret-redacted verification JSON payload to an existing history row (`#912`).
+    /// Returns `Ok(true)` if the row existed and was updated, `Ok(false)` if `id` was not found.
+    pub fn attach_verification(
+        conn: &mut Connection,
+        id: &str,
+        verification_json: &str,
+    ) -> Result<bool, StoreError> {
+        let changed = with_wal_retry(|| {
+            conn.execute(
+                "UPDATE api_history SET verification_json = ?1 WHERE id = ?2",
+                params![verification_json, id],
+            )
+        })?;
+        Ok(changed > 0)
     }
 
     /// Updates the `pinned` flag for an entry; returns `true` if the entry existed.
@@ -422,6 +442,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApiHistoryEntry> {
         response_size_bytes: u64::try_from(size_i64.max(0)).unwrap_or(0),
         pinned: pinned_i64 != 0,
         created_at: row.get(11)?,
+        verification_json: row.get(12)?,
     })
 }
 
@@ -457,6 +478,7 @@ mod tests {
             response_size_bytes: 26,
             pinned: false,
             created_at: created_at.to_owned(),
+            verification_json: None,
         }
     }
 
@@ -616,5 +638,48 @@ mod tests {
         assert!(ApiHistoryStore::get(&conn, "u-old").unwrap().is_none());
         assert!(ApiHistoryStore::get(&conn, "u1").unwrap().is_none());
         assert!(ApiHistoryStore::get(&conn, "u2").unwrap().is_none());
+    }
+
+    #[test]
+    fn attach_verification_updates_column_only_and_unverified_rows_stay_none() {
+        let mut conn = mem_db();
+        let e1 = sample_entry(
+            "v1",
+            "POST",
+            "https://api.example.com/pay",
+            Some(200),
+            "2026-12-30T01:00:00.000Z",
+        );
+        let e2 = sample_entry(
+            "v2",
+            "GET",
+            "https://api.example.com/status",
+            Some(200),
+            "2026-12-30T01:01:00.000Z",
+        );
+        ApiHistoryStore::insert(&mut conn, &e1).unwrap();
+        ApiHistoryStore::insert(&mut conn, &e2).unwrap();
+
+        let payload = r#"{"schemaVersion":1,"verdict":"match","mode":"signatureOnly"}"#;
+        assert!(ApiHistoryStore::attach_verification(&mut conn, "v1", payload).unwrap());
+        assert!(!ApiHistoryStore::attach_verification(&mut conn, "missing", payload).unwrap());
+
+        let loaded_v1 = ApiHistoryStore::get(&conn, "v1").unwrap().unwrap();
+        assert_eq!(loaded_v1.verification_json.as_deref(), Some(payload));
+        assert_eq!(loaded_v1.method, e1.method);
+        assert_eq!(loaded_v1.url, e1.url);
+        assert_eq!(loaded_v1.status, e1.status);
+        assert_eq!(loaded_v1.raw_request_masked, e1.raw_request_masked);
+        assert_eq!(loaded_v1.pinned, e1.pinned);
+
+        let loaded_v2 = ApiHistoryStore::get(&conn, "v2").unwrap().unwrap();
+        assert_eq!(loaded_v2.verification_json, None);
+
+        let found = ApiHistoryStore::search(&conn, &HistorySearchQuery::default()).unwrap();
+        assert_eq!(found.len(), 2);
+        let found_v1 = found.iter().find(|r| r.id == "v1").unwrap();
+        let found_v2 = found.iter().find(|r| r.id == "v2").unwrap();
+        assert_eq!(found_v1.verification_json.as_deref(), Some(payload));
+        assert_eq!(found_v2.verification_json, None);
     }
 }

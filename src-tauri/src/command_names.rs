@@ -119,4 +119,12 @@ pub const COMMANDS: &[&str] = &[
     "signature_preview",
     "signature_template_list",
     "signature_self_test",
+    "signature_verify",
+    "signature_probe_start",
+    "signature_probe_cancel",
+    "signature_diff_copy_text",
+    "signature_variation_matrix_docs",
+    "signature_probe_limit_get",
+    "signature_probe_limit_set",
+    "api_history_attach_verification",
 ];

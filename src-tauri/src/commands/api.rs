@@ -1025,6 +1025,7 @@ fn map_history_entry(e: ApiHistoryEntry) -> HistoryEntryDto {
         response_size_bytes: e.response_size_bytes,
         pinned: e.pinned,
         created_at: e.created_at,
+        verification_json: e.verification_json,
     }
 }
 
