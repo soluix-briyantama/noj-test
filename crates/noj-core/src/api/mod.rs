@@ -1,24 +1,36 @@
 //! Pure domain contracts for the API module (no IO, no async).
 
 pub mod auth;
+pub mod body_formats;
 pub mod charset;
+pub mod content_type;
 pub mod errors;
 pub mod formatters;
 pub mod implicit_headers;
 pub mod inheritance;
 pub mod json_cst;
+pub mod method;
 pub mod naming;
+pub mod path_variables;
 pub mod query;
+pub mod query_sync;
 pub mod response;
 pub mod schema;
 pub mod secrets;
+pub mod url_validation;
 pub mod vars;
 
 pub use auth::{
     ApiKeyAuthScheme, ApiKeyPlacement, AuthApplyTarget, AuthConfig, AuthError, AuthRegistry,
     AuthScheme, BasicAuthScheme, BasicCharset, BearerAuthScheme, NoAuthScheme,
 };
+pub use body_formats::{
+    body_format_id, resolve_workspace_file_ref, BinaryBodyFormat, BodyFormat, BodyFormatError,
+    BodyFormatRegistry, EncodedBody, FileRefResolution, JsonBodyFormat, MultipartBodyFormat,
+    NoneBodyFormat, RawBodyFormat, UrlEncodedBodyFormat, DEFAULT_MULTIPART_BOUNDARY,
+};
 pub use charset::{decode_response_text, DecodedText};
+pub use content_type::resolve_content_type;
 pub use errors::{lookup_error_code, ErrorCodeDef, ERROR_CODES};
 pub use formatters::{pretty_print_xml, pretty_print_yaml};
 pub use implicit_headers::{
@@ -28,8 +40,11 @@ pub use inheritance::{
     resolve_effective_auth, resolve_effective_headers, EffectiveHeader, InheritedSource,
 };
 pub use json_cst::{parse_json_cst, pretty_print_cst, JsonCst, JsonCstError, JsonNode};
+pub use method::{validate_http_method, STANDARD_HTTP_METHODS};
 pub use naming::{resolve_case_collision, safe_filename, MAX_SAFE_FILENAME_LEN};
+pub use path_variables::{extract_path_variables, substitute_path_variables};
 pub use query::{eval_jsonpath_cst, eval_xpath_simple};
+pub use query_sync::{parse_query_params, sync_query_params_to_url};
 pub use response::{sniff_media_kind, ResponseMediaKind, ResponseSummary};
 pub use schema::{
     apply_explicit_order, sort_item_ids, ApiCollectionFile, ApiFolderFile, ApiRequestFile,
@@ -41,6 +56,7 @@ pub use secrets::{
     SecretRedactor, SecretRef, SecretScanner, SecretSeverity, ENVELOPE_THRESHOLD_BYTES,
     ENVELOPE_VERSION,
 };
+pub use url_validation::validate_request_url;
 pub use vars::{
     evaluate_extraction, is_protected_environment, substitute_template, ApiVarScope,
     MemoizedDynamicCtx, ResolvedVar, TemplateResolution, VarOrigin,

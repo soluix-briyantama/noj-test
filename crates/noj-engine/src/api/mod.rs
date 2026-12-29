@@ -3,6 +3,7 @@
 pub mod collections;
 pub mod environments;
 pub mod history;
+pub mod pipeline;
 
 use std::sync::Arc;
 
@@ -123,6 +124,25 @@ pub enum ApiSendEvent {
 struct EventChunkSink {
     on_event: Arc<dyn Fn(ApiSendEvent) + Send + Sync>,
     redactor: SecretRedactor,
+    extra_redactor: Option<SecretRedactor>,
+}
+
+fn redact_combined(
+    primary: &SecretRedactor,
+    extra: Option<&SecretRedactor>,
+    input: &str,
+) -> noj_core::api::RedactedText {
+    match extra {
+        Some(extra_red) if !extra_red.is_empty() => {
+            if primary.is_empty() {
+                extra_red.redact(input)
+            } else {
+                let first = primary.redact(input);
+                extra_red.redact(&first.text)
+            }
+        }
+        _ => primary.redact(input),
+    }
 }
 
 #[async_trait]
@@ -131,8 +151,8 @@ impl ResponseChunkSink for EventChunkSink {
         let raw_header = String::from_utf8_lossy(&head.wire_capture.header_bytes);
         let raw_body = String::from_utf8_lossy(&head.wire_capture.body_preview);
 
-        let red_header = self.redactor.redact(&raw_header);
-        let red_body = self.redactor.redact(&raw_body);
+        let red_header = redact_combined(&self.redactor, self.extra_redactor.as_ref(), &raw_header);
+        let red_body = redact_combined(&self.redactor, self.extra_redactor.as_ref(), &raw_body);
 
         let header_len = red_header.text.len();
         let mut redacted_ranges: Vec<(usize, usize)> = red_header
@@ -238,7 +258,39 @@ impl ApiSendPipeline {
     pub async fn execute(
         &self,
         send_id: String,
+        req: EngineRequest,
+        cancel: CancellationToken,
+        on_event: Arc<dyn Fn(ApiSendEvent) + Send + Sync>,
+    ) -> Result<EngineExchangeSummary, HttpTransportError> {
+        self.execute_inner(send_id, req, None, cancel, on_event)
+            .await
+    }
+
+    /// Runs `execute` while also redacting `extra_secrets` (e.g. per-send auth secrets)
+    /// from `ApiSendEvent::RequestSent`.
+    pub async fn execute_with_extra_secrets<I, S>(
+        &self,
+        send_id: String,
+        req: EngineRequest,
+        extra_secrets: I,
+        cancel: CancellationToken,
+        on_event: Arc<dyn Fn(ApiSendEvent) + Send + Sync>,
+    ) -> Result<EngineExchangeSummary, HttpTransportError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let extra = SecretRedactor::new(extra_secrets);
+        let extra_opt = if extra.is_empty() { None } else { Some(extra) };
+        self.execute_inner(send_id, req, extra_opt, cancel, on_event)
+            .await
+    }
+
+    async fn execute_inner(
+        &self,
+        send_id: String,
         mut req: EngineRequest,
+        extra_redactor: Option<SecretRedactor>,
         cancel: CancellationToken,
         on_event: Arc<dyn Fn(ApiSendEvent) + Send + Sync>,
     ) -> Result<EngineExchangeSummary, HttpTransportError> {
@@ -263,6 +315,7 @@ impl ApiSendPipeline {
         let sink = Box::new(EventChunkSink {
             on_event: on_event.clone(),
             redactor: self.redactor.clone(),
+            extra_redactor,
         });
         let summary = match self.engine.send(req, cancel.clone(), sink).await {
             Ok(s) => s,

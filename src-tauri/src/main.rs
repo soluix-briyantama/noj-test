@@ -139,6 +139,7 @@ fn main() {
             api_commands::api_history_delete,
             api_commands::api_history_clear,
             api_commands::api_env_effective_vars,
+            api_commands::api_copy_secret_with_autoclear,
         ])
         .build(tauri::generate_context!());
     match result {

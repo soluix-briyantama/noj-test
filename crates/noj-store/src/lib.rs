@@ -8,6 +8,7 @@ pub mod api_workspace;
 pub mod app_settings;
 pub mod archive;
 pub mod atomic;
+pub mod auth_persistence;
 pub mod backup;
 pub mod baselines;
 pub mod batch;
@@ -58,6 +59,7 @@ pub use archive::{
     preview_workspace_zip, ImportCommitSummary, ZipExportSummary, ZipImportSummary, ZipPreview,
 };
 pub use atomic::{atomic_write, clean_stale_temps, TEMP_SUFFIX};
+pub use auth_persistence::{delete_auth_secrets, load_auth_secrets, save_auth_secrets};
 pub use backup::{
     backup_workspace, run_forward_migrations, MigrationOutcome, MigrationRegistry, SchemaMigration,
     BACKUPS_DIR,

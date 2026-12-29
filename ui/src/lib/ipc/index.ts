@@ -451,3 +451,11 @@ export const apiEnvEffectiveVars = (
     collectionVars,
     folderVars,
   });
+export const apiCopySecretWithAutoclear = (
+  secretValue: string,
+  clearAfterSecs?: number | null,
+) =>
+  call<number>('api_copy_secret_with_autoclear', {
+    secretValue,
+    clearAfterSecs: clearAfterSecs ?? null,
+  });
