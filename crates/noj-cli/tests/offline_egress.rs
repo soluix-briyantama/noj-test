@@ -282,6 +282,7 @@ fn canary_secrets_zero_leak_in_sqlite_db_and_workspace_yaml() {
             request: req,
             scope,
             auth_resolved: auth,
+            signature_resolved: None,
             secret_values,
             confirm_unresolved: false,
             dyn_seed: 7,

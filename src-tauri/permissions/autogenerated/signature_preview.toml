@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-signature-preview"
+description = "Enables the signature_preview command without any pre-configured scope."
+commands.allow = ["signature_preview"]
+
+[[permission]]
+identifier = "deny-signature-preview"
+description = "Denies the signature_preview command without any pre-configured scope."
+commands.deny = ["signature_preview"]

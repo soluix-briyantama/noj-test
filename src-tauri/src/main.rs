@@ -8,6 +8,8 @@ mod command_names;
 mod commands;
 mod dto;
 mod logging;
+#[path = "commands/signature.rs"]
+mod signature_commands;
 mod state;
 mod update;
 
@@ -210,6 +212,16 @@ fn main() {
             api_commands::api_json_cst_patch,
             api_commands::api_json_cst_search,
             api_commands::api_json_lenient_normalize,
+            signature_commands::signature_profile_list,
+            signature_commands::signature_profile_get,
+            signature_commands::signature_profile_create,
+            signature_commands::signature_profile_update,
+            signature_commands::signature_profile_delete,
+            signature_commands::signature_key_import,
+            signature_commands::signature_key_delete,
+            signature_commands::signature_preview,
+            signature_commands::signature_template_list,
+            signature_commands::signature_self_test,
         ])
         .build(tauri::generate_context!());
     match result {

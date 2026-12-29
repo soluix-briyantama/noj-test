@@ -55,6 +55,7 @@ async fn send_json_body(raw: &str, scope: ApiVarScope) -> Vec<u8> {
         request: req,
         scope,
         auth_resolved: AuthConfig::None,
+        signature_resolved: None,
         secret_values: BTreeMap::new(),
         confirm_unresolved: false,
         dyn_seed: 1,
