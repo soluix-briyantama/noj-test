@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use noj_core::options::WaitKind;
 use noj_core::run::{
     Evidence, PauseReason, RunError, RunErrorCode, RunEvent, RunSelection, RunStatus,
     ScreenshotMode, StepResult, StepStatus, VideoMode,
 };
-use noj_core::testcase::{ActionKind, Step, Test};
+use noj_core::testcase::{ActionKind, Step, StepWhen, Test};
 use noj_core::vars::placeholders;
 use noj_core::{
     format_utc_millis, resolve_json_with_dynamic, resolve_text_with_dynamic, DynamicCtx,
@@ -26,6 +27,9 @@ use crate::evidence::{capture_failure, capture_step_screenshot};
 use crate::mask::{Masker, MaskingObserver};
 use crate::steps::{execute, RunState, StepOutcome};
 use crate::{EnginePorts, RunRequest, RunSummary};
+
+pub const DEFAULT_CONDITIONAL_TIMEOUT_MS: u32 = 2_000;
+pub const MAX_CONDITIONAL_TIMEOUT_MS: u32 = 60_000;
 
 /// Spawns the run on the current tokio runtime.
 pub fn start(
@@ -149,6 +153,9 @@ fn step_placeholders(step: &Step) -> Vec<String> {
     }
     if let Some(args) = step.options.as_ref().and_then(|o| o.get("args")) {
         collect_json_placeholders(args, &mut names);
+    }
+    if let Some(StepWhen::Variable { variable, .. }) = &step.when {
+        names.push(variable.as_str());
     }
     names.into_iter().map(str::to_owned).collect()
 }
@@ -593,6 +600,7 @@ impl Engine {
                 primary_locator: None,
                 element_key: element_key.clone(),
                 heal_candidates: Vec::new(),
+                skip_reason: None,
             };
             if !active_step.enabled {
                 self.emit(RunEvent::StepFinished { result });
@@ -607,6 +615,37 @@ impl Engine {
                 action: active_step.action,
             });
             let t0 = Instant::now();
+            if let Some(when) = active_step.when.clone() {
+                match self.eval_when(&when, &active_step, params).await {
+                    Ok(None) => {}
+                    Ok(Some(reason)) => {
+                        result.status = StepStatus::Skipped;
+                        result.skip_reason = Some(reason);
+                        result.duration_ms = if matches!(when, StepWhen::Variable { .. }) {
+                            0
+                        } else {
+                            millis_u32(t0.elapsed())
+                        };
+                        self.emit(RunEvent::StepFinished { result });
+                        self.ctl.step_done();
+                        return Ok(());
+                    }
+                    Err(StepError::Cancelled) => return Err(Stop::Cancelled),
+                    Err(StepError::Errored(e) | StepError::Failed(e)) => {
+                        result.status = StepStatus::Errored;
+                        result.error = Some(e.clone());
+                        result.duration_ms = if matches!(when, StepWhen::Variable { .. }) {
+                            0
+                        } else {
+                            millis_u32(t0.elapsed())
+                        };
+                        self.emit(RunEvent::StepFinished { result });
+                        self.ctl.step_done();
+                        return Err(Stop::Errored(e));
+                    }
+                    Err(StepError::Deadline) => return Err(Stop::Cancelled),
+                }
+            }
             let mark = self.ports.driver.diagnostics_mark();
             self.state.element = None;
             self.state.visual_diff = None;
@@ -654,6 +693,17 @@ impl Engine {
                     return Ok(());
                 }
                 Err(StepError::Cancelled) => return Err(Stop::Cancelled),
+                Err(StepError::Failed(e)) if active_step.optional => {
+                    result.status = StepStatus::Ignored;
+                    result.skip_reason = Some(e.message.clone());
+                    result.error = Some(e);
+                    self.emit(RunEvent::StepFinished { result });
+                    self.ctl.step_done();
+                    if self.cancel.is_cancelled() {
+                        return Err(Stop::Cancelled);
+                    }
+                    return Ok(());
+                }
                 Err(StepError::Failed(e)) => (StepStatus::Failed, e),
                 Err(StepError::Errored(e)) => (StepStatus::Errored, e),
                 Err(e @ StepError::Deadline) => match e.into_final() {
@@ -766,6 +816,7 @@ impl Engine {
             primary_locator: None,
             element_key: step.target.as_ref().and_then(|t| t.element.clone()),
             heal_candidates: Vec::new(),
+            skip_reason: None,
         };
         match self.perform(step, test, params, 0, stack).await {
             Ok(o) => {
@@ -896,6 +947,101 @@ impl Engine {
         Ok(())
     }
 
+    async fn eval_when(
+        &mut self,
+        when: &StepWhen,
+        step: &Step,
+        params: &BTreeMap<String, String>,
+    ) -> Result<Option<String>, StepError> {
+        match when {
+            StepWhen::Variable { variable, equals } => {
+                self.load_referenced_secrets(step, params)?;
+                let scope = VarScope {
+                    overrides: &self.req.cli_overrides,
+                    run: &self.state.vars,
+                    data_row: &self.current_data_row,
+                    params,
+                    env_secrets: &self.resolved_env_secrets,
+                    env_vars: &self.req.env_vars,
+                    workspace_secrets: &self.resolved_workspace_secrets,
+                    workspace: &self.req.workspace_vars,
+                };
+                let Some(actual) = scope.lookup(variable) else {
+                    return Err(StepError::Errored(run_error(
+                        RunErrorCode::UnresolvedVariable,
+                        format!("Unresolved variable {{{{{variable}}}}} in when condition"),
+                    )));
+                };
+                if actual == equals {
+                    Ok(None)
+                } else {
+                    Ok(Some(format!(
+                        "when variable '{variable}' did not equal '{equals}'"
+                    )))
+                }
+            }
+            StepWhen::Visible {
+                visible: el,
+                timeout,
+            }
+            | StepWhen::Exists {
+                exists: el,
+                timeout,
+            } => {
+                let state = match when {
+                    StepWhen::Visible { .. } => "visible",
+                    _ => "attached",
+                };
+                let Some(raw_locs) = self.ports.elements.locators(el).filter(|l| !l.is_empty())
+                else {
+                    return Err(StepError::Errored(run_error(
+                        RunErrorCode::InvalidStep,
+                        format!("Unknown element '{el}' in when condition"),
+                    )));
+                };
+                let ranked = noj_core::rank_locators(&raw_locs, &self.req.locator_order);
+                let ms = timeout
+                    .unwrap_or(DEFAULT_CONDITIONAL_TIMEOUT_MS)
+                    .clamp(1, MAX_CONDITIONAL_TIMEOUT_MS);
+                let cx = StepCx {
+                    driver: &*self.ports.driver,
+                    cancel: &self.cancel,
+                    deadline: Instant::now() + Duration::from_millis(u64::from(ms)),
+                    elements: &*self.ports.elements,
+                    locator_order: &self.req.locator_order,
+                    attempt_console_mark: self.console_mark,
+                    seen: Default::default(),
+                };
+                match crate::waits::wait_for(
+                    &cx,
+                    WaitKind::Element,
+                    &ranked,
+                    "",
+                    state,
+                    "",
+                    Duration::ZERO,
+                )
+                .await
+                {
+                    Ok(_) => Ok(None),
+                    Err(StepError::Cancelled) => Err(StepError::Cancelled),
+                    Err(StepError::Failed(e))
+                        if matches!(
+                            e.code,
+                            RunErrorCode::Timeout | RunErrorCode::ElementNotFound
+                        ) =>
+                    {
+                        Ok(Some(format!(
+                            "when condition on '{el}' was false after {ms}ms"
+                        )))
+                    }
+                    Err(StepError::Failed(e) | StepError::Errored(e)) => Err(StepError::Errored(e)),
+                    Err(e @ StepError::Deadline) => Err(e.into_final()),
+                }
+            }
+        }
+    }
+
     async fn perform(
         &mut self,
         step: &Step,
@@ -955,11 +1101,16 @@ impl Engine {
                 }
             }
         }
-        let ms = rs
-            .option_u32("timeoutMs")
-            .filter(|m| (1..=600_000).contains(m))
-            .or(test.timeout_ms)
-            .unwrap_or(self.req.default_timeout_ms);
+        let ms = if step.optional {
+            rs.option_u32("timeoutMs")
+                .unwrap_or(DEFAULT_CONDITIONAL_TIMEOUT_MS)
+                .clamp(1, MAX_CONDITIONAL_TIMEOUT_MS)
+        } else {
+            rs.option_u32("timeoutMs")
+                .filter(|m| (1..=600_000).contains(m))
+                .or(test.timeout_ms)
+                .unwrap_or(self.req.default_timeout_ms)
+        };
         let cx = StepCx {
             driver: &*self.ports.driver,
             cancel: &self.cancel,
@@ -1044,6 +1195,9 @@ impl Engine {
                 }
             }
         }
+
+        // Before the script runs: it writes the DOM while running and may fail part-way.
+        self.guard_video().await;
 
         let timeout_ms = step
             .option_u32("timeoutMs")
@@ -1199,6 +1353,8 @@ mod tests {
             value: value.map(Into::into),
             options: None,
             enabled: true,
+            optional: false,
+            when: None,
             extra: serde_json::Map::new(),
         }
     }
@@ -1259,6 +1415,59 @@ mod tests {
         assert_eq!(
             engine.video_rel_path(),
             ".noj-test/artifacts/r-01ARZ3NDEKTSV4RRFFQ69G5FAV-2-video.mp4"
+        );
+    }
+
+    struct OneSecret;
+    impl noj_core::SecretStore for OneSecret {
+        fn get(
+            &self,
+            _: &noj_core::WorkspaceId,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<noj_core::Secret>, noj_core::SecretError> {
+            Ok(Some(noj_core::Secret::new("Zx9Qk7Vm2Lp4".into()).unwrap()))
+        }
+        fn set(
+            &self,
+            _: &noj_core::WorkspaceId,
+            _: &str,
+            _: &str,
+            _: &noj_core::Secret,
+        ) -> Result<(), noj_core::SecretError> {
+            Ok(())
+        }
+        fn delete(
+            &self,
+            _: &noj_core::WorkspaceId,
+            _: &str,
+            _: &str,
+        ) -> Result<(), noj_core::SecretError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn script_secrets_guard_video_before_the_script_runs() {
+        let driver = Arc::new(FakeDriver::new());
+        let (mut ports, mut req, obs) = setup(Vec::new(), driver.clone());
+        ports.secrets = Arc::new(OneSecret);
+        req.allow_scripts = true;
+        req.workspace_id =
+            Some(noj_core::WorkspaceId::parse("01ARZ3NDEKTSV4RRFFQ69G5FAV").unwrap());
+        let (_h, ctl) = channel();
+        let mut engine = Engine::new(ports, req, obs, ctl);
+        engine.video_guard = Some(0); // as if recording, without needing ffmpeg
+        let mut s = step("s1", ActionKind::Script, Some("assert(false,'boom')"), None);
+        s.options = Some(serde_json::Map::from_iter([(
+            "secrets".into(),
+            serde_json::json!(["pw"]),
+        )]));
+        assert!(engine.run_script_step(&s, &BTreeMap::new()).await.is_err());
+        let calls = driver.calls();
+        assert!(
+            calls.iter().any(|c| c == "set_video_guard Zx9Qk7Vm2Lp4"),
+            "{calls:?}"
         );
     }
 

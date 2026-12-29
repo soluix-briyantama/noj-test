@@ -34,6 +34,14 @@ pub enum RawEvent {
         #[serde(default)]
         widget: Option<WidgetHint>,
     },
+    /// Click into a text field; kept only when no typing into that field follows.
+    FocusClick {
+        candidates: Vec<CandidateLocator>,
+        #[serde(default)]
+        frame_path: Vec<Locator>,
+        #[serde(default)]
+        tab_index: usize,
+    },
     DoubleClick {
         candidates: Vec<CandidateLocator>,
         #[serde(default)]

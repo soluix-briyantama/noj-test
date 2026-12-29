@@ -1,10 +1,13 @@
 //! Engine-level secret masking choke point (E08-S01, SEC-34..SEC-36).
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use noj_core::run::{Evidence, NetworkFailure, RunError, RunEvent};
 use noj_core::{RunObserver, Secret, SECRET_MASK};
 use serde_json::Value;
+
+const DOM_SNIPPET_MAX: usize = 2000;
 
 /// Holds all active secret forms (raw, URL-encoded, JSON-escaped, Base64) and scrubs outputs.
 #[derive(Debug, Default)]
@@ -41,6 +44,22 @@ impl Masker {
         // JavaScript `encodeURIComponent` and HTML form (`x-www-form-urlencoded`) spellings.
         forms.push(percent_encode(raw, URI_COMPONENT_SAFE, false, true));
         forms.push(percent_encode(raw, FORM_SAFE, true, true));
+
+        for part in [
+            UrlPart::Path,
+            UrlPart::Query,
+            UrlPart::Fragment,
+            UrlPart::Userinfo,
+        ] {
+            forms.push(whatwg_encode(raw, part));
+        }
+
+        // `outerHTML` spellings: text, attribute, and attribute as newer Chromium writes it.
+        let amp = raw.replace('&', "&amp;").replace('\u{a0}', "&nbsp;");
+        let attr = amp.replace('"', "&quot;");
+        forms.push(amp.replace('<', "&lt;").replace('>', "&gt;"));
+        forms.push(attr.replace('<', "&lt;").replace('>', "&gt;"));
+        forms.push(attr);
 
         if let Ok(json_quoted) = serde_json::to_string(raw) {
             let inner = &json_quoted[1..json_quoted.len() - 1];
@@ -119,6 +138,13 @@ impl Masker {
         self.mask_opt(&mut ev.url);
         self.mask_opt(&mut ev.page_title);
         self.mask_opt(&mut ev.dom_snippet);
+        // Cut only after masking, so a secret on the boundary cannot leak in part.
+        // ponytail: drivers cap at 200000; a partial secret needs masking to shrink >198000 chars.
+        if let Some(s) = ev.dom_snippet.as_mut() {
+            if let Some((cut, _)) = s.char_indices().nth(DOM_SNIPPET_MAX) {
+                s.truncate(cut);
+            }
+        }
         for c in &mut ev.console_errors {
             c.text = self.mask_str(&c.text);
         }
@@ -147,6 +173,7 @@ impl Masker {
                 if let Some(err) = result.error.as_mut() {
                     self.mask_error(err);
                 }
+                self.mask_opt(&mut result.skip_reason);
                 if let Some(ev) = result.evidence.as_mut() {
                     self.mask_evidence(ev);
                 }
@@ -243,6 +270,54 @@ fn percent_encode(s: &str, safe: &[u8], space_plus: bool, upper: bool) -> String
             out.push_str(&format!("%{b:02X}"));
         } else {
             out.push_str(&format!("%{b:02x}"));
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+enum UrlPart {
+    Path,
+    Query,
+    Fragment,
+    Userinfo,
+}
+
+/// How a browser (WHATWG URL, http/https) spells `s` typed into a URL starting in `part`.
+fn whatwg_encode(s: &str, mut part: UrlPart) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut buf = [0u8; 4];
+    for c in s.chars() {
+        match (part, c) {
+            (_, '\t' | '\n' | '\r') => continue,
+            (UrlPart::Path, '?') => {
+                part = UrlPart::Query;
+                out.push(c);
+                continue;
+            }
+            (UrlPart::Path | UrlPart::Query, '#') => {
+                part = UrlPart::Fragment;
+                out.push(c);
+                continue;
+            }
+            (UrlPart::Path, '\\') => {
+                out.push('/');
+                continue;
+            }
+            _ => {}
+        }
+        let set: &[u8] = match part {
+            UrlPart::Path => b" \"#<>?^`{}",
+            UrlPart::Query => b" \"#<>'",
+            UrlPart::Fragment => b" \"<>`",
+            UrlPart::Userinfo => b" \"#<>?^`{}/:;=@[\\]|",
+        };
+        for &b in c.encode_utf8(&mut buf).as_bytes() {
+            if !(0x20..=0x7e).contains(&b) || set.contains(&b) {
+                let _ = write!(out, "%{b:02X}");
+            } else {
+                out.push(char::from(b));
+            }
         }
     }
     out
@@ -363,6 +438,7 @@ mod tests {
                     confidence: 50,
                     reasons: vec!["text P@ss w0rd!".into()],
                 }],
+                skip_reason: None,
             },
         };
         masker.mask_event(&mut event);
@@ -372,5 +448,48 @@ mod tests {
         let c = &result.heal_candidates[0];
         assert_eq!(c.locator.extra["name"], SECRET_MASK);
         assert_eq!(c.reasons, ["text ******"]);
+    }
+
+    #[test]
+    fn masks_whatwg_url_spellings() {
+        let masker = Masker::new();
+        masker.register(&Secret::new("P@ss w0rd&<x>\"é".into()).unwrap());
+        assert_eq!(
+            masker.mask_str("?q=P@ss%20w0rd&%3Cx%3E%22%C3%A9"),
+            "?q=******"
+        );
+        assert_eq!(
+            masker.mask_str("http://P%40ss%20w0rd&%3Cx%3E%22%C3%A9@h"),
+            "http://******@h"
+        );
+
+        let masker = Masker::new();
+        masker.register(&Secret::new("a'b{c}?d'e".into()).unwrap());
+        assert_eq!(masker.mask_str("/a'b%7Bc%7D?d%27e"), "/******");
+        assert_eq!(masker.mask_str("?a%27b{c}?d%27e"), "?******");
+    }
+
+    #[test]
+    fn masks_outer_html_spellings() {
+        let masker = Masker::new();
+        masker.register(&Secret::new("P@ss w0rd&<x>\"é".into()).unwrap());
+        let html = r#"<div a="P@ss w0rd&amp;&lt;x&gt;&quot;é" b="P@ss w0rd&amp;<x>&quot;é">P@ss w0rd&amp;&lt;x&gt;"é</div>"#;
+        assert_eq!(
+            masker.mask_str(html),
+            r#"<div a="******" b="******">******</div>"#
+        );
+    }
+
+    #[test]
+    fn dom_snippet_is_masked_before_it_is_cut() {
+        let masker = Masker::new();
+        masker.register(&Secret::new("Zx9Qk7Vm2Lp4".into()).unwrap());
+        let (head, tail) = ("x".repeat(1990), "y".repeat(100));
+        let mut ev = Evidence {
+            dom_snippet: Some(format!("{head}Zx9Qk7Vm2Lp4{tail}")),
+            ..Evidence::default()
+        };
+        masker.mask_evidence(&mut ev);
+        assert_eq!(ev.dom_snippet, Some(format!("{head}******yyyy")));
     }
 }

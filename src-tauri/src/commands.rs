@@ -1815,15 +1815,22 @@ pub fn workspace_import_zip(
 }
 
 #[tauri::command]
-pub fn workspace_trust_status(state: State<'_, AppState>) -> Result<WorkspaceTrustDto, IpcError> {
-    with_current(&state.current, |ws| {
-        let scan = noj_store::scan_workspace_scripts(ws);
-        let restricted = !state.trust.is_trusted(ws.canonical_root(), &scan);
-        Ok::<WorkspaceTrustDto, noj_store::StoreError>(WorkspaceTrustDto {
-            restricted,
-            scripts: scan.locations.into_iter().map(Into::into).collect(),
+pub async fn workspace_trust_status(
+    state: State<'_, AppState>,
+) -> Result<WorkspaceTrustDto, IpcError> {
+    let current = Arc::clone(&state.current);
+    let trust = Arc::clone(&state.trust);
+    blocking(move || {
+        with_current(&current, |ws| {
+            let scan = noj_store::scan_workspace_scripts(ws);
+            let restricted = !trust.is_trusted(ws.canonical_root(), &scan);
+            Ok::<WorkspaceTrustDto, noj_store::StoreError>(WorkspaceTrustDto {
+                restricted,
+                scripts: scan.locations.into_iter().map(Into::into).collect(),
+            })
         })
     })
+    .await
 }
 
 #[tauri::command]

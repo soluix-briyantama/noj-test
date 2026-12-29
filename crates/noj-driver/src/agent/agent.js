@@ -6,7 +6,7 @@
   const config = prev && prev.config ? prev.config : { testIdAttribute: 'data-testid' };
   const ids = new Map();
   let seq = 0;
-  const SNIPPET_MAX = 2000;
+  const SNIPPET_MAX = 200000; // engine masks, then cuts to 2000
   const VALUE_MAX = 262144;
   // ponytail: values over 256 KiB are cut and end in an ellipsis, so equality on them cannot pass
   const cap = (v) => (typeof v === 'string' && v.length > VALUE_MAX ? v.slice(0, VALUE_MAX) + '\u2026' : v);
@@ -28,6 +28,9 @@
     return el && el.isConnected ? el : null;
   };
   const DETACHED = { error: 'detached' };
+  // Native setters bypass `readonly` and inserted text is silently ignored by it.
+  const isReadonly = (el) => (el.localName === 'input' || el.localName === 'textarea') && el.readOnly;
+  const READONLY = { error: 'Element is readonly', code: 'NOT_ACTIONABLE' };
 
   // All elements in document order, descending into open shadow roots.
   const allElements = () => {
@@ -324,7 +327,12 @@
   // ponytail: rescans the whole page on each change; only runs for video runs that use secrets.
   let guarded = [];
   const guard = () => {
-    for (const el of holders(guarded)) if (el.style) el.style.setProperty('filter', 'opacity(0)', 'important');
+    for (const el of holders(guarded)) {
+      if (!el.style) continue;
+      // A page transition would animate the filter and leave the secret visible on video.
+      el.style.setProperty('transition', 'none', 'important');
+      el.style.setProperty('filter', 'opacity(0)', 'important');
+    }
   };
   const guardValues = (values) => {
     if (!guarded.length) {
@@ -340,6 +348,7 @@
 
   globalThis.__tl = {
     config,
+    recFile: (i) => recFiles[i] || null,
     scrollStep,
     maskValues,
     guardValues,
@@ -394,6 +403,7 @@
     }),
     clear: (id) => withEl(id, (el) => {
       el.focus();
+      if (isReadonly(el)) return READONLY;
       if (el.localName === 'input' || el.localName === 'textarea') {
         nativeSet(el, '');
         fire(el, 'input');
@@ -408,10 +418,11 @@
     // Date/time inputs ignore inserted text: set the ISO value directly and report `filled`.
     focusForType: (id, text) => withEl(id, (el) => {
       el.focus();
+      if (isReadonly(el)) return READONLY;
       if (el.localName !== 'input' || !/^(date|time|datetime-local|month|week)$/.test(el.type)) return { filled: false };
       nativeSet(el, text);
       // The browser blanks a value it cannot parse.
-      if (text && !el.value) return { error: `invalid value for input type=${el.type} (use ISO format): ${text}` };
+      if (text && !el.value) return { error: `invalid value for input type=${el.type} (use ISO format): ${text}`, code: 'INVALID_STEP' };
       fire(el, 'input');
       fire(el, 'change');
       return { filled: true };
@@ -670,6 +681,8 @@
     assertMenuHost = null;
   }
   let enterPressed = false;
+  // Files of the last recorded upload; the driver resolves their full paths through `recFile`.
+  let recFiles = [];
   function onRecClick(e) {
     if (!recActive || e.button !== 0) return;
     rememberPasswords();
@@ -683,9 +696,12 @@
     }
     noteDateOwner(el);
     if (recDateClick(el) || recGridClick(el)) return;
-    if (el.localName === 'input' && !/^(button|submit|reset|image)$/i.test(el.type)) return;
-    if (el.localName === 'textarea' || el.localName === 'select') return;
-    sendBridge({ kind: 'record', event: { type: 'click', candidates: buildCandidates(el) } });
+    if (el.localName === 'select') return;
+    const field = el.localName === 'textarea' || (el.localName === 'input' && !/^(button|submit|reset|image)$/i.test(el.type));
+    // file/range/color clicks must not replay; a date field's click is covered by setDate
+    if (field && el.localName === 'input' && (!/^(text|search|email|url|tel|password|number|date|time|datetime-local|month|week)$/i.test(el.type) || dateInputOf(el) === el)) return;
+    // A field click survives only if no typing follows: the engine drops it otherwise.
+    sendBridge({ kind: 'record', event: { type: field ? 'focusClick' : 'click', candidates: buildCandidates(el) } });
   }
   function sendWidget(target, adapterId, meta) {
     sendBridge({ kind: 'record', event: { type: 'click', candidates: buildCandidates(target), widget: { adapterId, meta } } });
@@ -801,7 +817,11 @@
     const toggle = el.closest(DATE_TOGGLE);
     if (toggle) return !!dateInputOf(toggle);
     const lib = DATE_LIBS.find((l) => el.closest(l.calendar));
-    if (!lib) return false;
+    if (!lib) {
+      // icon-only rmdp trigger: setDate targets the container and opens it itself
+      const box = el.closest('.rmdp-container');
+      return !!box && !box.querySelector('input');
+    }
     // react-multi-date-picker with `render={<Icon />}` has no input: the container is the target.
     let input = dateInputOf(el) || el.closest('.rmdp-container') || (dateOwner && dateOwner.isConnected ? dateOwner : null);
     if (!input) {
@@ -861,7 +881,8 @@
     if (el.localName === 'select') {
       sendBridge({ kind: 'record', event: { type: 'select', candidates: buildCandidates(el), value: String(el.value || '') } });
     } else if (el.localName === 'input' && (el.type || '').toLowerCase() === 'file') {
-      const files = Array.from(el.files || []).map((f) => f.name);
+      recFiles = Array.from(el.files || []);
+      const files = recFiles.map((f) => f.name);
       sendBridge({ kind: 'record', event: { type: 'uploadFile', candidates: buildCandidates(el), files } });
     }
   }
@@ -953,20 +974,24 @@
 
   async function runAgGridOp(el, op, args) {
     const root = el.closest('.ag-root-wrapper') || (el.classList.contains('ag-root-wrapper') ? el : null);
-    if (!root) return { error: 'not an ag-grid' };
+    if (!root) return { error: 'not an ag-grid', code: 'INVALID_STEP' };
     if (op === 'waitRows') {
-      // The driver's step deadline normally ends the wait; the cap only stops an abandoned loop.
-      for (const end = performance.now() + 60000; performance.now() < end; await nextFrame()) {
+      // Answers before the driver's step deadline, so a timeout stays a step failure.
+      for (const end = performance.now() + (args.budgetMs ?? 60000); performance.now() < end; await nextFrame()) {
         if (!root.isConnected) return DETACHED;
         const loading = root.querySelector('.ag-overlay-loading-center');
         const count = root.querySelectorAll('.ag-row').length;
         if (count > 0 && (!loading || !isVisible(loading))) return { ready: true, count };
       }
-      return { error: 'ag-grid rows not ready' };
+      return { error: 'ag-grid rows not ready', code: 'TIMEOUT' };
     }
     const vp = root.querySelector('.ag-body-viewport');
     const cellOf = (col) => `.ag-cell[col-id="${cssEscapeIdent(String(col))}"]`;
     const exact = args.exact === true;
+    // An empty needle matches every row; only an exact column match can look for an empty cell.
+    if (args.rowText != null && !norm(String(args.rowText)) && !(exact && args.column)) {
+      return { error: 'rowText is empty', code: 'INVALID_STEP' };
+    }
     // Virtualised columns: scroll the center viewport sideways until the column renders.
     const hv = root.querySelector('.ag-center-cols-viewport') || vp;
     const revealColumn = async (col) => {
@@ -1014,7 +1039,7 @@
       // The last scroll may have rendered the row.
       row = row || findMatchingRow();
     }
-    if (!row) return { error: 'row not found' };
+    if (!row) return { error: 'row not found', code: 'ELEMENT_NOT_FOUND' };
     if (op === 'findRow') {
       return { found: true, rowIndex: row.getAttribute('row-index') };
     }
@@ -1023,7 +1048,7 @@
     await revealColumn(targetCol);
     // Looked up by row-index: pinned and re-rendered columns live in other row elements.
     const cell = root.querySelector(`.ag-row[row-index="${cssEscapeIdent(String(rowIndex))}"] ${targetCol ? cellOf(targetCol) : '.ag-cell'}`);
-    if (!cell) return { error: 'cell not found' };
+    if (!cell) return { error: 'cell not found', code: 'ELEMENT_NOT_FOUND' };
     if (op === 'readCell') {
       // Boolean columns render a bare checkbox with no text.
       const box = cell.querySelector('input[type="checkbox"]');
@@ -1034,11 +1059,12 @@
       btn.click();
       return { ok: true, value: norm(cell.textContent || '') };
     }
-    return { error: 'unknown ag-grid op: ' + op };
+    return { error: 'unknown ag-grid op: ' + op, code: 'INVALID_STEP' };
   }
 
   // react-multi-date-picker: drive the real calendar. Writing the input bypasses React state.
-  async function rmdpSetDate(root, iso) {
+  async function rmdpSetDate(root, iso, budgetMs) {
+    const end = performance.now() + budgetMs;
     const [ty, tm, td] = iso.split('-').map(Number);
     const open = () => root.querySelector('.rmdp-wrapper') || document.querySelector('.rmdp-wrapper');
     if (!open()) {
@@ -1050,14 +1076,14 @@
       for (let i = 0; i < 40 && !open(); i++) await nextFrame();
     }
     const cal = open();
-    if (!cal) return { error: 'date picker did not open' };
+    if (!cal) return { error: 'date picker did not open', code: 'NOT_ACTIONABLE' };
     let seen = '';
-    for (let i = 0; i < 600; i++) {
+    for (let i = 0; i < 600 && performance.now() < end; i++) {
       const view = cal.querySelector('.rmdp-day-picker[data-active="true"], .rmdp-month-picker[data-active="true"], .rmdp-year-picker[data-active="true"]');
       const head = norm((cal.querySelector('.rmdp-header-values') || {}).textContent).toLowerCase();
       const year = Number((/\d{4}/.exec(head) || [])[0]);
       const month = MONTHS.findIndex((n) => head.includes(n)) + 1;
-      if (!view) return { error: 'unsupported date picker view' };
+      if (!view) return { error: 'unsupported date picker view', code: 'UNSUPPORTED_ACTION' };
       const cells = Array.from(view.querySelectorAll('.rmdp-day:not(.rmdp-day-hidden):not(.rmdp-deactive)'));
       const labelled = (text) => cells.find((c) => norm(c.textContent).toLowerCase() === text);
       let cell = null;
@@ -1069,12 +1095,12 @@
         if (year === ty) cell = labelled(MONTHS[tm - 1]);
         forward = ty > year;
       } else {
-        if (!month) return { error: 'unsupported date picker header (English month names only): ' + head };
+        if (!month) return { error: 'unsupported date picker header (English month names only): ' + head, code: 'UNSUPPORTED_ACTION' };
         if (year === ty && month === tm) cell = labelled(String(td));
         forward = ty * 12 + tm > year * 12 + month;
       }
       if (cell) {
-        if (cell.classList.contains('rmdp-disabled')) return { error: 'date is disabled: ' + iso };
+        if (cell.classList.contains('rmdp-disabled')) return { error: 'date is disabled: ' + iso, code: 'NOT_ACTIONABLE' };
         cell.click();
         await nextFrame();
         if (open()) document.body.click();
@@ -1082,20 +1108,23 @@
       }
       const arrow = cal.querySelector(forward ? '.rmdp-arrow-container.rmdp-right' : '.rmdp-arrow-container.rmdp-left');
       const state = head + '|' + cells.map((c) => c.textContent).join(',');
-      if (!arrow || state === seen) return { error: 'date out of range: ' + iso };
+      if (!arrow || state === seen) return { error: 'date out of range: ' + iso, code: 'NOT_ACTIONABLE' };
       seen = state;
       arrow.click();
       await nextFrame();
     }
-    return { error: 'date not reachable: ' + iso };
+    return { error: 'date not reachable: ' + iso, code: 'TIMEOUT' };
   }
 
   function runDatePickerOp(el, adapterId, op, args) {
-    if (op !== 'setDate') return { error: 'unknown datepicker op: ' + op };
+    if (op !== 'setDate') return { error: 'unknown datepicker op: ' + op, code: 'INVALID_STEP' };
     const iso = String(args.date || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return { error: 'invalid ISO date: ' + iso };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return { error: 'invalid ISO date: ' + iso, code: 'INVALID_STEP' };
+    const [y, m, d] = iso.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return { error: 'invalid date: ' + iso, code: 'INVALID_STEP' };
     const rmdp = adapterId === 'multi-date-picker' && (el.closest('.rmdp-container') || el.querySelector('.rmdp-container'));
-    if (rmdp) return rmdpSetDate(rmdp, iso);
+    if (rmdp) return rmdpSetDate(rmdp, iso, args.budgetMs ?? 60000);
     const input = el.localName === 'input' ? el : el.querySelector('input');
     if (adapterId === 'mat-datepicker') {
       const root = el.closest('.mat-datepicker-field') || el.parentElement || document;
@@ -1125,50 +1154,66 @@
       fire(input, 'change');
       return { ok: true, value: input.value };
     }
-    return { error: 'date input not found' };
+    return { error: 'date input not found', code: 'ELEMENT_NOT_FOUND' };
   }
+
+  // First visible node whose text equals `text`; without `exact`, else the first one containing it.
+  const pick = (nodes, text, exact) => {
+    const want = norm(String(text));
+    const low = want.toLowerCase();
+    let partial = null;
+    for (const n of nodes) {
+      if (!isVisible(n)) continue;
+      const t = norm(n.textContent);
+      if (exact ? t === want : t.toLowerCase() === low) return n;
+      if (!exact && !partial && t.toLowerCase().includes(low)) partial = n;
+    }
+    return partial;
+  };
 
   async function runOverlayOp(el, op, args) {
     const portalSelector = '.cdk-overlay-container, .MuiModal-root, .MuiPopover-root, [data-base-ui-portal], [role="dialog"], [role="listbox"], [role="menu"], [role="status"]';
+    const exact = args.exact === true;
+    const end = performance.now() + Math.min(5000, args.budgetMs ?? 5000);
     if (op === 'selectPortalOption') {
-      const findOpt = () => {
-        for (const p of document.querySelectorAll(portalSelector)) {
-          for (const opt of p.querySelectorAll('[role="option"], [role="menuitem"], li, button')) {
-            if (isVisible(opt) && matches(opt.textContent, String(args.text || ''), false)) return opt;
-          }
-        }
-        return null;
-      };
+      if (!norm(String(args.text ?? ''))) return { error: 'selectPortalOption needs a value or options.text', code: 'INVALID_STEP' };
+      const findOpt = () => pick(Array.from(document.querySelectorAll(portalSelector),
+        (p) => Array.from(p.querySelectorAll('[role="option"], [role="menuitem"], li, button'))).flat(), args.text, exact);
       let opt = findOpt();
       if (!opt) el.click();
       // Click only once the option is there, holds still and its panel has finished animating.
       let last = null;
-      for (const end = performance.now() + 5000; performance.now() < end; await nextFrame()) {
+      for (; performance.now() < end; await nextFrame()) {
         opt = findOpt();
         const now = opt && box(opt);
         if (opt && now === last && checkAnimations(opt).settled) break;
         last = now;
       }
-      if (!opt) return { error: 'overlay option not found: ' + args.text };
+      if (!opt) return { error: 'overlay option not found: ' + args.text, code: 'ELEMENT_NOT_FOUND' };
       opt.click();
       return { ok: true, value: norm(opt.textContent || '') };
     }
     if (op === 'targetOverlay') {
-      for (const p of document.querySelectorAll(portalSelector)) {
-        if (!isVisible(p)) continue;
-        if (args.text) {
-          for (const node of p.querySelectorAll('button, a, [role="button"], [role="option"], [role="menuitem"]')) {
-            if (isVisible(node) && matches(node.textContent, String(args.text), false)) {
-              node.click();
-              return { ok: true, value: norm(node.textContent || '') };
-            }
+      if (args.text != null && !norm(String(args.text))) return { error: 'targetOverlay text is empty', code: 'INVALID_STEP' };
+      let seen = false;
+      for (;;) {
+        const portals = Array.from(document.querySelectorAll(portalSelector)).filter(isVisible);
+        if (portals.length) {
+          if (args.text == null) return { ok: true, value: norm(portals[0].textContent || '') };
+          seen = true;
+          const node = pick(portals.flatMap((p) =>
+            Array.from(p.querySelectorAll('button, a, [role="button"], [role="option"], [role="menuitem"]'))), args.text, exact);
+          if (node) {
+            node.click();
+            return { ok: true, value: norm(node.textContent || '') };
           }
         }
-        return { ok: true, value: norm(p.textContent || '') };
+        if (performance.now() >= end) break;
+        await nextFrame();
       }
-      return { error: 'no visible overlay found' };
+      return { error: seen ? 'overlay button not found: ' + args.text : 'no visible overlay found', code: 'ELEMENT_NOT_FOUND' };
     }
-    return { error: 'unknown overlay op: ' + op };
+    return { error: 'unknown overlay op: ' + op, code: 'INVALID_STEP' };
   }
 
   function runWidgetOp(el, adapterId, op, args) {
@@ -1177,7 +1222,7 @@
       return runDatePickerOp(el, adapterId, op, args);
     }
     if (adapterId === 'overlay') return runOverlayOp(el, op, args);
-    return { error: 'unknown widget adapter: ' + adapterId };
+    return { error: 'unknown widget adapter: ' + adapterId, code: 'UNSUPPORTED_ACTION' };
   }
 
   function checkAnimations(el) {

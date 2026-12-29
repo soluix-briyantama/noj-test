@@ -197,7 +197,7 @@
         <input
           type="text"
           aria-label="Data file path"
-          placeholder="data/rows.csv"
+          placeholder="data/rows.csv or data/rows.xlsx#Sheet1"
           bind:value={dataPath}
           disabled={active}
         />

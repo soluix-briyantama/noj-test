@@ -609,7 +609,7 @@ impl BrowserDriver for WebDriverDriver {
             .post(
                 cx,
                 "/execute/sync",
-                json!({ "script": "return (arguments[0].outerHTML || '').slice(0, 2000);", "args": [Self::elem_arg(el)] }),
+                json!({ "script": "return (arguments[0].outerHTML || '').slice(0, 200000);", "args": [Self::elem_arg(el)] }),
             )
             .await?;
         Ok(v.as_str().unwrap_or_default().to_owned())

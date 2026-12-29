@@ -13,7 +13,7 @@ vi.mock('../ipc', () => ({
 import * as ipc from '../ipc';
 import { tests } from './tests.svelte';
 
-const step = (id: string): StepDto => ({ id, action: 'click', target: '', value: '', options: '', enabled: true });
+const step = (id: string): StepDto => ({ id, action: 'click', target: '', value: '', options: '', enabled: true, optional: false });
 const doc = (ids: string[], dirty = true): TestDocDto => ({
   path: 'a', id: null, name: 'a', description: null, tags: [], timeoutMs: null, retries: null, params: [],
   steps: ids.map(step), readOnly: null, raw: null, dirty,

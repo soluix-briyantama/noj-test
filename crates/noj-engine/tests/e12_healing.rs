@@ -88,6 +88,8 @@ fn click_el_test(el_key: &str) -> Test {
         value: None,
         options: None,
         enabled: true,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     t

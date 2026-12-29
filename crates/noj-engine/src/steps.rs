@@ -67,7 +67,8 @@ fn locators_of(cx: &StepCx<'_>, step: &Step) -> Result<Vec<Locator>, StepError> 
 enum Act {
     Click(ClickKind),
     Hover,
-    Type(String),
+    /// Text, and whether to empty the field first (`options.clear`).
+    Type(String, bool),
     Clear,
     Select(String),
     Checked(bool),
@@ -94,7 +95,17 @@ async fn act(
         let r = match what {
             Act::Click(k) => raw(cx, &c, d.click(&c, &el, *k)).await?,
             Act::Hover => raw(cx, &c, d.hover(&c, &el)).await?,
-            Act::Type(t) => raw(cx, &c, d.type_text(&c, &el, t)).await?,
+            Act::Type(t, clear) => {
+                let cleared = if *clear {
+                    raw(cx, &c, d.clear(&c, &el)).await?
+                } else {
+                    Ok(())
+                };
+                match cleared {
+                    Ok(()) => raw(cx, &c, d.type_text(&c, &el, t)).await?,
+                    e => e,
+                }
+            }
             Act::Clear => raw(cx, &c, d.clear(&c, &el)).await?,
             Act::Select(v) => raw(cx, &c, d.select_option(&c, &el, v)).await?,
             Act::Checked(b) => raw(cx, &c, d.set_checked(&c, &el, *b)).await?,
@@ -328,9 +339,15 @@ pub(crate) async fn execute(
         )
         .await
         .map(out),
-        A::Type => act(cx, rt, step, ACT, &Act::Type(value.to_owned()))
-            .await
-            .map(out),
+        A::Type => act(
+            cx,
+            rt,
+            step,
+            ACT,
+            &Act::Type(value.to_owned(), step.option_bool("clear") == Some(true)),
+        )
+        .await
+        .map(out),
         A::Clear => act(cx, rt, step, ACT, &Act::Clear).await.map(out),
         A::SelectOption => act(cx, rt, step, ACT, &Act::Select(value.to_owned()))
             .await
@@ -416,6 +433,9 @@ pub(crate) async fn execute(
         }
         A::Assert => {
             if step.option_str("check") == Some("download") {
+                if let Some(m) = noj_core::validate::download_option_error(step) {
+                    return Err(invalid(m));
+                }
                 let c = cx.call_ctx();
                 let dl = or_deadline(
                     cx.guard(&c, cx.driver.wait_download(&c, cx.remaining()))
@@ -679,6 +699,8 @@ mod tests {
                 .as_object()
                 .cloned(),
             enabled: true,
+            optional: false,
+            when: None,
             extra: Default::default(),
         };
         let Err(StepError::Failed(e)) = execute(&cx, &step, &mut rt).await else {

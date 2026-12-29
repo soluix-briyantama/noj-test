@@ -15,7 +15,7 @@ const STATUSES: [&str; 5] = ["running", "passed", "failed", "errored", "cancelle
 const ARTIFACT_DIR: &str = ".noj-test/artifacts";
 
 const RUN_COLS: &str = "r.id, r.kind, r.target, \
-    (SELECT t.test_name FROM run_tests t WHERE t.run_id = r.id ORDER BY t.started_at, t.attempt LIMIT 1), \
+    CASE WHEN r.kind = 'test' THEN (SELECT t.test_name FROM run_tests t WHERE t.run_id = r.id ORDER BY t.started_at, t.attempt LIMIT 1) END, \
     r.launched_from, r.environment, r.profile, r.status, r.error, r.app_version, r.browser_name, \
     r.browser_version, r.started_at, r.finished_at, \
     CASE WHEN r.finished_at IS NULL THEN NULL ELSE CAST(round((unixepoch(r.finished_at, 'subsec') - unixepoch(r.started_at, 'subsec')) * 1000) AS INTEGER) END";
@@ -265,7 +265,7 @@ impl OpenWorkspace {
                 "SELECT s.seq, s.parent_seq, s.test_path, s.step_id, s.action, s.status, s.soft, \
                  s.locator_json, s.error_json, s.diagnostics_json, s.started_at, s.duration_ms, \
                  (SELECT a.rel_path FROM artifacts a WHERE a.step_result_id = s.id AND a.kind = 'screenshot' LIMIT 1), \
-                 s.primary_locator_json, s.element_key, s.heal_candidates_json \
+                 s.primary_locator_json, s.element_key, s.heal_candidates_json, s.skip_reason \
                  FROM step_results s WHERE s.run_test_id = ? ORDER BY s.seq",
             )
             .map_err(db)?;
@@ -288,6 +288,7 @@ impl OpenWorkspace {
                     r.get::<_, Option<String>>(13)?,
                     r.get::<_, Option<String>>(14)?,
                     r.get::<_, Option<String>>(15)?,
+                    r.get::<_, Option<String>>(16)?,
                 ))
             })
             .map_err(db)?
@@ -311,6 +312,7 @@ impl OpenWorkspace {
             primary_loc,
             element_key,
             heal_cands,
+            skip_reason,
         ) in raw
         {
             let mut evidence: Option<Evidence> = json("diagnostics", diag)?;
@@ -345,6 +347,7 @@ impl OpenWorkspace {
                 primary_locator: json("primary_locator", primary_loc)?,
                 element_key,
                 heal_candidates: json("heal_candidates", heal_cands)?.unwrap_or_default(),
+                skip_reason,
             });
         }
         Ok(steps)

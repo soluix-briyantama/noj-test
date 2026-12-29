@@ -1,4 +1,6 @@
 //! Widget adapter registry (`ag-grid`, date pickers, overlay portals; E16-S01..S04).
+use std::time::Duration;
+
 use noj_core::run::RunErrorCode;
 use noj_core::testcase::Step;
 use noj_driver::port::ElementRef;
@@ -57,6 +59,13 @@ pub(crate) async fn execute_widget(
                 .or_insert_with(|| Value::String(v.clone()));
         }
     }
+
+    // The page agent gives up first, so a slow widget is a step failure, not a hung browser.
+    let budget = cx.remaining().saturating_sub(Duration::from_millis(250));
+    args.insert(
+        "budgetMs".to_owned(),
+        Value::from(u64::try_from(budget.as_millis()).unwrap_or(u64::MAX)),
+    );
 
     let c = cx.call_ctx();
     let res = cx

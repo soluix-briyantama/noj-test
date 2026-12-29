@@ -12,6 +12,7 @@
     failed: { icon: 'ic-x', text: 'Failed', cls: 'fail' },
     errored: { icon: 'ic-alert', text: 'Errored', cls: 'err' },
     skipped: { icon: 'ic-circle', text: 'Skipped', cls: 'skip' },
+    ignored: { icon: 'ic-circle', text: 'Ignored', cls: 'ign' },
     running: { icon: 'ic-circle-dashed', text: 'Running', cls: 'run' },
     paused: { icon: 'ic-pause', text: 'Paused', cls: 'pause' },
     cancelled: { icon: 'ic-ban', text: 'Stopped', cls: 'off' },

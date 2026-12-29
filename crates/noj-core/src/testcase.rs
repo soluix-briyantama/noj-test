@@ -177,6 +177,32 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum StepWhen {
+    Visible {
+        visible: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        timeout: Option<u32>,
+    },
+    Exists {
+        exists: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        timeout: Option<u32>,
+    },
+    Variable {
+        variable: String,
+        equals: String,
+    },
+}
+
 // ponytail: an unquoted 007 loads as 7 (YAML 1.2 int); quote it
 fn de_scalar_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     use serde::de::Error;
@@ -209,6 +235,10 @@ pub struct Step {
     pub options: Option<Extra>,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<StepWhen>,
     #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub extra: Extra,
 }
@@ -500,6 +530,8 @@ mod tests {
             value: None,
             options: serde_json::from_str(o).unwrap(),
             enabled: true,
+            optional: false,
+            when: None,
             extra: Extra::new(),
         };
         assert!(mk(ActionKind::Assert, r#"{"check":"textEquals"}"#).needs_target());

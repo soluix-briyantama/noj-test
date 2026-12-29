@@ -109,6 +109,9 @@
   {#if shown}
     <div class="details">
       {#if shown.action === 'script'}<p><strong>&lt;/&gt; Script step</strong> (QuickJS sandbox)</p>{/if}
+      {#if shown.skipReason}
+        <p class="meta">{shown.status === 'ignored' ? 'Ignored' : 'Skipped'}: {shown.skipReason}</p>
+      {/if}
       {#if err}
         <p>{err.message} ({err.code})</p>
         {#if err.expected !== null}<p>Expected: <code>{err.expected}</code></p>{/if}

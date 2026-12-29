@@ -80,6 +80,7 @@ pub(crate) fn map_driver_error(e: DriverError) -> StepError {
         DriverError::NotActionable(r) => failed(C::NotActionable, format!("Element is {r}")),
         DriverError::Unsupported(m) if m == "not checkable" => failed(C::NotCheckable, m),
         DriverError::Unsupported(m) => failed(C::UnsupportedAction, m),
+        DriverError::Step(c, m) => failed(c, m),
     }
 }
 
@@ -282,6 +283,13 @@ mod tests {
         assert_eq!(
             code(DriverError::Unsupported("y".into())),
             ("failed", Some(C::UnsupportedAction))
+        );
+        assert_eq!(
+            code(DriverError::Step(
+                C::ElementNotFound,
+                "row not found".into()
+            )),
+            ("failed", Some(C::ElementNotFound))
         );
         match map_driver_error(DriverError::NotActionable("not visible".into())) {
             StepError::Failed(r) => assert_eq!(r.message, "Element is not visible"),

@@ -25,6 +25,7 @@ pub mod suites;
 pub mod test_files;
 pub mod trust;
 pub mod watch;
+pub mod xlsx;
 pub mod yaml;
 
 pub use app_settings::{AppSettings, AppSettingsStore};

@@ -153,6 +153,8 @@ async fn masks_secret_across_events_errors_and_evidence() {
             value: Some("{{admin_pass}}".into()),
             options: None,
             enabled: true,
+            optional: false,
+            when: None,
             extra: Default::default(),
         },
         Step {
@@ -167,6 +169,8 @@ async fn masks_secret_across_events_errors_and_evidence() {
                     .clone(),
             ),
             enabled: true,
+            optional: false,
+            when: None,
             extra: Default::default(),
         },
     ];

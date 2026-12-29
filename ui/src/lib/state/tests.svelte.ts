@@ -13,6 +13,7 @@ const affected = (c: EditCommand): string | null => {
     case 'moveStep':
     case 'setEnabled':
     case 'setStepField':
+    case 'setStepFlags':
       return c.id;
     case 'insertStep':
     case 'replaceStep':

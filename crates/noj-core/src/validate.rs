@@ -2,7 +2,7 @@
 //! and call-cycle detection. Pure: the store fills the context.
 use crate::locator::fragile_reasons;
 use crate::options::{AssertCheck, WaitKind};
-use crate::testcase::{ActionKind, Step, Test};
+use crate::testcase::{ActionKind, Step, StepWhen, Test};
 use crate::vars::placeholders;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,15 +103,31 @@ fn issue(step: &Step, code: IssueCode, message: String) -> ValidationIssue {
     }
 }
 
+/// Why a download assert's options are unusable: a wrong type would silently skip the check.
+pub fn download_option_error(step: &Step) -> Option<&'static str> {
+    let has = |k| step.options.as_ref().is_some_and(|o| o.contains_key(k));
+    if has("minBytes") && step.option_u32("minBytes").is_none() {
+        return Some("options.minBytes must be a whole number of bytes, 0 or more");
+    }
+    if has("filenameContains") && step.option_str("filenameContains").is_none() {
+        return Some("options.filenameContains must be text");
+    }
+    None
+}
+
 fn option_issues(step: &Step, issues: &mut Vec<ValidationIssue>) {
     match step.action {
-        // `download` is run by the step executor, not by `AssertCheck`.
+        ActionKind::Assert if step.option_str("check") == Some("download") => {
+            if let Some(m) = download_option_error(step) {
+                issues.push(issue(step, IssueCode::InvalidOption, m.into()));
+            }
+        }
+        // `download` (handled above) is run by the step executor, not by `AssertCheck`.
         ActionKind::Assert
-            if step.option_str("check") != Some("download")
-                && step
-                    .option_str("check")
-                    .and_then(AssertCheck::from_name)
-                    .is_none() =>
+            if step
+                .option_str("check")
+                .and_then(AssertCheck::from_name)
+                .is_none() =>
         {
             let names: Vec<_> = AssertCheck::ALL.iter().map(|c| c.name()).collect();
             issues.push(issue(
@@ -192,6 +208,67 @@ pub fn validate_test(test: &Test, ctx: &ValidationContext) -> Vec<ValidationIssu
             }
         }
         option_issues(step, &mut issues);
+        if step.optional && step.action == ActionKind::Assert {
+            issues.push(issue(
+                step,
+                IssueCode::InvalidOption,
+                "optional cannot be used on assert steps".into(),
+            ));
+        }
+        if step.optional && step.option_bool("soft") == Some(true) {
+            issues.push(issue(
+                step,
+                IssueCode::InvalidOption,
+                "optional cannot be combined with options.soft".into(),
+            ));
+        }
+        if let Some(when) = &step.when {
+            match when {
+                StepWhen::Visible {
+                    visible: el,
+                    timeout,
+                }
+                | StepWhen::Exists {
+                    exists: el,
+                    timeout,
+                } => {
+                    if let Some(ms) = *timeout {
+                        if !(1..=60_000).contains(&ms) {
+                            issues.push(issue(
+                                step,
+                                IssueCode::InvalidOption,
+                                format!("when.timeout must be between 1 and 60000 ms (got {ms})"),
+                            ));
+                        }
+                    }
+                    if let Some(known_els) = &ctx.elements {
+                        if !el.contains("{{") && !known_els.contains(el) {
+                            issues.push(issue(
+                                step,
+                                IssueCode::UnknownElement,
+                                format!("Unknown element \"{el}\". Add it to elements/ or pick an existing element"),
+                            ));
+                        }
+                    }
+                }
+                StepWhen::Variable { variable, .. } => {
+                    if let Some(vars) = &ctx.variables {
+                        if !variable.starts_with('$')
+                            && !vars.contains(variable)
+                            && !known.contains(variable)
+                        {
+                            issues.push(issue(
+                                step,
+                                IssueCode::UnknownVariable,
+                                format!(
+                                    "Unknown variable \"{variable}\". Define it in the environment"
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         if step.action == ActionKind::RunTest {
             let v = step.value.as_deref().unwrap_or("").trim();
             if v.is_empty() {
@@ -222,6 +299,11 @@ pub fn validate_test(test: &Test, ctx: &ValidationContext) -> Vec<ValidationIssu
                     }
                     Some(Callee::Unreadable) | None => {}
                 }
+            }
+        }
+        if step.action == ActionKind::Widget {
+            if let Some(n) = step.option_str("storeAs") {
+                known.insert(n.to_owned());
             }
         }
         if step.action == ActionKind::StoreValue {
@@ -304,6 +386,8 @@ mod tests {
             value: value.map(str::to_owned),
             options: None,
             enabled: true,
+            optional: false,
+            when: None,
             extra: Extra::new(),
         }
     }
@@ -327,6 +411,45 @@ mod tests {
     }
     fn codes(i: &[ValidationIssue]) -> Vec<IssueCode> {
         i.iter().map(|x| x.code).collect()
+    }
+
+    #[test]
+    fn download_options_must_be_typed() {
+        let check = |o: &str| {
+            let mut s = step("s1", ActionKind::Assert, None);
+            s.options = opts(o);
+            codes(&validate_test(&test(vec![s]), &vars(&[])))
+        };
+        assert_eq!(
+            check(r#"{"check":"download","minBytes":"1000"}"#),
+            [IssueCode::InvalidOption]
+        );
+        assert_eq!(
+            check(r#"{"check":"download","filenameContains":12345}"#),
+            [IssueCode::InvalidOption]
+        );
+        assert_eq!(check(r#"{"check":"download","minBytes":10}"#), []);
+    }
+
+    #[test]
+    fn widget_store_as_defines_variable() {
+        let target = Some(Target {
+            element: Some("grid".into()),
+            locators: None,
+            extra: Extra::new(),
+        });
+        let mut w = step("s1", ActionKind::Widget, None);
+        w.options = opts(r#"{"storeAs":"x"}"#);
+        w.target = target.clone();
+        let mut t = step("s2", ActionKind::Type, Some("{{x}}"));
+        t.target = target;
+        let ok = test(vec![w.clone(), t.clone()]);
+        assert_eq!(codes(&validate_test(&ok, &vars(&[]))), []);
+        let swapped = test(vec![t, w]);
+        assert_eq!(
+            codes(&validate_test(&swapped, &vars(&[]))),
+            [IssueCode::UnknownVariable]
+        );
     }
 
     #[test]
@@ -585,5 +708,60 @@ mod tests {
             codes(&validate_test(&test(vec![w]), &vars(&[]))),
             [IssueCode::MissingTarget]
         );
+    }
+
+    #[test]
+    fn validates_optional_and_when_rules() {
+        let mut s_assert = step("s1", ActionKind::Assert, Some("https://a"));
+        s_assert.options = opts(r#"{"check":"urlEquals"}"#);
+        s_assert.optional = true;
+        assert_eq!(
+            codes(&validate_test(&test(vec![s_assert]), &vars(&[]))),
+            [IssueCode::InvalidOption]
+        );
+
+        let mut s_soft = step("s2", ActionKind::Click, None);
+        s_soft.target = Some(Target {
+            element: Some("btn".into()),
+            ..Target::default()
+        });
+        s_soft.options = opts(r#"{"soft":true}"#);
+        s_soft.optional = true;
+        assert_eq!(
+            codes(&validate_test(&test(vec![s_soft]), &vars(&[]))),
+            [IssueCode::InvalidOption]
+        );
+
+        let mut s_bad_timeout = step("s3", ActionKind::Navigate, Some("https://a"));
+        s_bad_timeout.when = Some(StepWhen::Visible {
+            visible: "modal".into(),
+            timeout: Some(0),
+        });
+        let ctx = ValidationContext {
+            variables: Some(BTreeSet::from(["tier".into()])),
+            elements: Some(BTreeSet::from(["knownEl".into()])),
+            callees: BTreeMap::new(),
+        };
+        assert_eq!(
+            codes(&validate_test(&test(vec![s_bad_timeout]), &ctx)),
+            [IssueCode::InvalidOption, IssueCode::UnknownElement]
+        );
+
+        let mut s_bad_var = step("s4", ActionKind::Navigate, Some("https://a"));
+        s_bad_var.when = Some(StepWhen::Variable {
+            variable: "missingVar".into(),
+            equals: "VIP".into(),
+        });
+        assert_eq!(
+            codes(&validate_test(&test(vec![s_bad_var]), &ctx)),
+            [IssueCode::UnknownVariable]
+        );
+
+        let mut s_ok = step("s5", ActionKind::Navigate, Some("https://a"));
+        s_ok.when = Some(StepWhen::Exists {
+            exists: "knownEl".into(),
+            timeout: Some(2_000),
+        });
+        assert!(validate_test(&test(vec![s_ok]), &ctx).is_empty());
     }
 }

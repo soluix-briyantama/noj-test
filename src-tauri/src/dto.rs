@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use noj_core::{
     ActionKind, Applied, EditCommand, ErrorCode, Geolocation, IssueCode, Param, Profile,
-    ProfileIssue, Step, StepResult, TestHeader, ValidationIssue, Viewport,
+    ProfileIssue, Step, StepResult, StepWhen, TestHeader, ValidationIssue, Viewport,
 };
 use noj_driver::detect::{DetectedBrowser, Detection};
 use noj_store::{
@@ -164,6 +164,11 @@ pub struct StepDto {
     pub value: String,
     pub options: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub optional: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub when: Option<StepWhen>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -222,6 +227,8 @@ impl From<&Step> for StepDto {
             value: s.value.clone().unwrap_or_default(),
             options: s.options_text(),
             enabled: s.enabled,
+            optional: s.optional,
+            when: s.when.clone(),
         }
     }
 }

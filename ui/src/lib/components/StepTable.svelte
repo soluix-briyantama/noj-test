@@ -5,6 +5,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import StepBadge from './StepBadge.svelte';
   import type { StepResult } from '../ipc/generated/StepResult';
+  import type { StepWhen } from '../ipc/generated/StepWhen';
   import '../icons.css';
   import '../table.css';
 
@@ -56,6 +57,15 @@
   let dragId: string | null = null;
   let dropRow = $state<number | null>(null);
 
+  const WARNINGS = new Set<string>(['FRAGILE_LOCATOR', 'FIXED_WAIT']);
+  // Uncommitted cell text; Workspace reads it (via `data-draft`) before closing.
+  const draftDirty = $derived.by(() => {
+    const ed = editing;
+    const s = ed && steps.find((x) => x.id === ed.id);
+    const f = ed && FIELDS[ed.col];
+    if (!ed || !s || !f) return false;
+    return ed.draft !== (f === 'action' ? s.action : s[f]);
+  });
   const locked = $derived(readOnly || busy);
   const virtual = $derived(steps.length > VIRTUAL_ABOVE);
   const start = $derived(virtual ? Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN) : 0);
@@ -79,6 +89,57 @@
   });
   const selectedIndex = $derived(selectedId === null ? -1 : steps.findIndex((s) => s.id === selectedId));
   const selectedIssues = $derived(selectedIndex < 0 ? [] : (issuesByStep[selectedId ?? ''] ?? []));
+  const selectedStep = $derived(selectedIndex >= 0 ? steps[selectedIndex] : null);
+
+  type WhenKind = 'none' | 'visible' | 'exists' | 'variable';
+  let whenKind = $state<WhenKind>('none');
+  let whenTarget = $state('');
+  let whenEquals = $state('');
+  let whenTimeout = $state('');
+
+  function whenSummary(w: StepWhen | null | undefined): string {
+    if (!w) return '';
+    if ('visible' in w) return `visible:${w.visible}`;
+    if ('exists' in w) return `exists:${w.exists}`;
+    return `${w.variable}=${w.equals}`;
+  }
+
+  $effect(() => {
+    const w = selectedStep?.when;
+    if (!w) {
+      whenKind = 'none';
+      whenTarget = '';
+      whenEquals = '';
+      whenTimeout = '';
+    } else if ('visible' in w) {
+      whenKind = 'visible';
+      whenTarget = w.visible;
+      whenEquals = '';
+      whenTimeout = w.timeout !== undefined ? String(w.timeout) : '';
+    } else if ('exists' in w) {
+      whenKind = 'exists';
+      whenTarget = w.exists;
+      whenEquals = '';
+      whenTimeout = w.timeout !== undefined ? String(w.timeout) : '';
+    } else {
+      whenKind = 'variable';
+      whenTarget = w.variable;
+      whenEquals = w.equals;
+      whenTimeout = '';
+    }
+  });
+
+  function commitFlags(optional: boolean, kind: WhenKind, target: string, eq: string, timeoutStr: string) {
+    if (!selectedStep || locked) return;
+    const t = target.trim();
+    const parsedTimeout = timeoutStr.trim() ? Number(timeoutStr.trim()) : undefined;
+    const timeout = parsedTimeout !== undefined && Number.isInteger(parsedTimeout) ? parsedTimeout : undefined;
+    let when: StepWhen | null = null;
+    if (kind === 'visible' && t) when = timeout !== undefined ? { visible: t, timeout } : { visible: t };
+    else if (kind === 'exists' && t) when = timeout !== undefined ? { exists: t, timeout } : { exists: t };
+    else if (kind === 'variable' && t) when = { variable: t, equals: eq };
+    oncommand({ kind: 'setStepFlags', id: selectedStep.id, optional, when });
+  }
 
   $effect(() => {
     const len = steps.length;
@@ -197,6 +258,10 @@
       { label: 'Move up', disabled: i === 0, run: act(moveCmd(i, -1)) },
       { label: 'Move down', disabled: i === steps.length - 1, run: act(moveCmd(i, 1)) },
       { label: s?.enabled === false ? 'Enable' : 'Disable', run: act(toggleCmd(i)) },
+      {
+        label: s?.optional ? 'Mark required' : 'Mark optional',
+        run: act(s ? { kind: 'setStepFlags', id: s.id, optional: !s.optional, when: s.when ?? null } : null),
+      },
       { label: 'Delete', run: act(delCmd(i)) },
     ];
   });
@@ -285,6 +350,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
   class="table-wrap"
+  data-draft={draftDirty ? '' : undefined}
   role="group"
   aria-label="Step table"
   tabindex={steps.length === 0 ? 0 : -1}
@@ -310,11 +376,12 @@
       {#each visible as step, v (step.id)}
         {@const i = start + v}
         {@const stepIssues = issuesByStep[step.id] ?? []}
+        {@const invalid = stepIssues.some((i) => !WARNINGS.has(i.code))}
         <!-- svelte-ignore a11y_role_supports_aria_props_implicit -->
         <tr
           aria-rowindex={i + 2}
           aria-selected={step.id === selectedId}
-          aria-invalid={stepIssues.length > 0 ? 'true' : undefined}
+          aria-invalid={invalid ? 'true' : undefined}
           class:sel={step.id === selectedId}
           class:off={!step.enabled}
           class:drop={dropRow === i}
@@ -344,7 +411,7 @@
                 dropRow = null;
               }}>⋮⋮</span
             >
-            {#if stepIssues.length > 0}<i class="ic ic-alert" aria-hidden="true"></i><span class="sr-only">Invalid</span>{/if}
+            {#if stepIssues.length > 0}<i class="ic ic-alert" aria-hidden="true"></i><span class="sr-only">{invalid ? 'Invalid' : 'Warning'}</span>{/if}
             {i + 1}
           </td>
           {#each [1, 2, 3, 4] as c (c)}
@@ -362,7 +429,7 @@
                   <input class="cell-edit" aria-label="{HEADERS[c]} of step {i + 1}" aria-invalid={editing.error ? 'true' : undefined} aria-describedby={editing.error ? 'step-edit-error' : undefined} bind:value={editing.draft} use:init />
                 {/if}
               {:else if f === 'action'}
-                {#if step.action === 'script'}<span class="b" title="Sandboxed JavaScript step" aria-label="Script step">&lt;/&gt;</span>{/if}<span class="a-text">{text}</span>{#if !step.enabled}<span class="b off"><i class="ic ic-ban" aria-hidden="true"></i>Disabled</span>{/if}{@const r = results[step.id]}{#if step.id === running}<StepBadge kind="running" />{:else if r}<StepBadge kind={r.status} soft={r.soft} durationMs={r.durationMs} />{/if}
+                {#if step.action === 'script'}<span class="b" title="Sandboxed JavaScript step" aria-label="Script step">&lt;/&gt;</span>{/if}<span class="a-text">{text}</span>{#if step.optional}<span class="b ign" title="Optional step (failure ignored)">Optional</span>{/if}{#if step.when}<span class="b skip" title="Conditional: {whenSummary(step.when)}">When: {whenSummary(step.when)}</span>{/if}{#if !step.enabled}<span class="b off"><i class="ic ic-ban" aria-hidden="true"></i>Disabled</span>{/if}{@const r = results[step.id]}{#if step.id === running}<StepBadge kind="running" />{:else if r}<StepBadge kind={r.status} soft={r.soft} durationMs={r.durationMs} />{/if}
               {:else}
                 {text}
               {/if}
@@ -392,6 +459,67 @@
 </div>
 {#if editing?.error}
   <p id="step-edit-error" class="edit-error-bar" role="alert">{editing.error}</p>
+{/if}
+{#if selectedStep && !locked}
+  <div class="flag-bar" role="group" aria-label="Step flags for step {selectedIndex + 1}">
+    <label class="flag-check">
+      <input
+        type="checkbox"
+        checked={Boolean(selectedStep.optional)}
+        onchange={(e) => commitFlags((e.currentTarget as HTMLInputElement).checked, whenKind, whenTarget, whenEquals, whenTimeout)}
+      />
+      Optional
+    </label>
+    <label class="flag-field">
+      When
+      <select
+        aria-label="When condition type"
+        bind:value={whenKind}
+        onchange={() => {
+          if (whenKind === 'none') commitFlags(Boolean(selectedStep.optional), 'none', '', '', '');
+        }}
+      >
+        <option value="none">Always</option>
+        <option value="visible">Element visible</option>
+        <option value="exists">Element exists</option>
+        <option value="variable">Variable equals</option>
+      </select>
+    </label>
+    {#if whenKind === 'visible' || whenKind === 'exists'}
+      <input
+        class="flag-input"
+        aria-label="When element key"
+        placeholder="element key"
+        bind:value={whenTarget}
+        onchange={() => commitFlags(Boolean(selectedStep.optional), whenKind, whenTarget, whenEquals, whenTimeout)}
+      />
+      <input
+        class="flag-input flag-ms"
+        type="number"
+        min="1"
+        max="60000"
+        aria-label="When timeout ms"
+        placeholder="2000 ms"
+        bind:value={whenTimeout}
+        onchange={() => commitFlags(Boolean(selectedStep.optional), whenKind, whenTarget, whenEquals, whenTimeout)}
+      />
+    {:else if whenKind === 'variable'}
+      <input
+        class="flag-input"
+        aria-label="When variable name"
+        placeholder="variable"
+        bind:value={whenTarget}
+        onchange={() => commitFlags(Boolean(selectedStep.optional), whenKind, whenTarget, whenEquals, whenTimeout)}
+      />
+      <input
+        class="flag-input"
+        aria-label="When variable equals"
+        placeholder="equals"
+        bind:value={whenEquals}
+        onchange={() => commitFlags(Boolean(selectedStep.optional), whenKind, whenTarget, whenEquals, whenTimeout)}
+      />
+    {/if}
+  </div>
 {/if}
 <p role="status" class="step-status">
   {#each selectedIssues as issue, n (n)}<span>Step {selectedIndex + 1}: {issue.message}</span>{/each}

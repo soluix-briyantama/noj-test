@@ -12,7 +12,7 @@
 //! | `waitActionable(id, need, timeoutMs)` | promise of `{ok:true}`, `{ok:false, reason}` (`"not visible"`, `"not enabled"`, `"moving"`) at the timeout, or `{error:"detached"}`; `need = {visible, enabled}`; stable (same box on two frames) is always required |
 //! | `describe(id)` | `{visible, enabled, checked, text, value}` (`checked`/`value` are `null` when not applicable) |
 //! | `attribute(id, name)` | `{value}` (`null` when absent) |
-//! | `domSnippet(id)` | `{html}` (outerHTML, at most 2000 chars) |
+//! | `domSnippet(id)` | `{html}` (outerHTML, at most 200000 chars; the engine cuts to 2000 after masking) |
 //! | `center(id)` | scrolls into view, then `{x, y, tx, ty}`: frame-local viewport point and the same point in the top-level viewport (same-origin frame offsets added) |
 //! | `hitTest(id, x, y)` | `{hit: bool}`; `x`, `y` frame-local; true when the topmost element is the element or a descendant (looks through open shadow roots) |
 //! | `setChecked(id, checked)` | `{ok:true}` or `{error:"not checkable"}` |

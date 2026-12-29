@@ -24,6 +24,9 @@ vi.mock('../ipc', () => ({
   listSuites: vi.fn().mockResolvedValue([]),
   pruneRetention: vi.fn().mockResolvedValue({ runsDeleted: 0, filesDeleted: 0 }),
   exportReport: vi.fn().mockResolvedValue('report.html'),
+  workspaceTrustStatus: vi.fn().mockResolvedValue({ restricted: false, scripts: [] }),
+  applyEdit: vi.fn(),
+  validateTest: vi.fn().mockResolvedValue([]),
 }));
 import * as ipc from '../ipc';
 import { tests } from '../state/tests.svelte';
@@ -140,4 +143,48 @@ test('closing with unsaved edits asks first, for the button and the window', asy
 
   tests.docs = { a: mockDoc() };
   expect(block()).toBe(false);
+});
+
+test('typed text not yet committed blocks close', async () => {
+  show(base);
+  tests.docs = { a: mockDoc({ steps: [{ id: 's1', action: 'type', target: 'x', value: '', options: '', enabled: true, optional: false }] }) };
+  tests.activePath = 'a';
+  flushSync();
+  const block = vi.mocked(ipc.onWindowCloseRequested).mock.calls[0]![0];
+  document.querySelector('td[data-row="0"][data-col="3"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  flushSync();
+  const cell = document.querySelector<HTMLInputElement>('input.cell-edit')!;
+  cell.value = 'typed';
+  cell.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick(); // bind:value re-reads the draft after a tick; Escape below clears it
+  flushSync();
+  expect(block()).toBe(true);
+  flushSync();
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('Discard the edit still in progress?');
+  btn('Cancel')?.click();
+  flushSync();
+  cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  flushSync();
+
+  vi.mocked(ipc.applyEdit).mockResolvedValue({ test: mockDoc({ dirty: true }), label: 'x', undo: { kind: 'deleteStep', id: 's1' }, redo: { kind: 'deleteStep', id: 's1' } } as never);
+  const name = document.querySelector<HTMLInputElement>('aside input')!;
+  name.focus();
+  name.value = 'New';
+  name.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(block()).toBe(true);
+  expect(ipc.applyEdit).toHaveBeenCalledWith('a', expect.objectContaining({ kind: 'setMeta' }));
+  await tick();
+});
+
+test('script added while open shows trust banner', async () => {
+  show(base);
+  await tick();
+  vi.mocked(ipc.workspaceTrustStatus).mockResolvedValue({ restricted: true, scripts: [{ testPath: 'zscript', stepId: 's1', preview: 'vars.x = 1;' }] });
+  tests.list = [];
+  flushSync();
+  await tick();
+  flushSync();
+  expect(btn('Trust workspace')).toBeDefined();
+  vi.mocked(ipc.workspaceTrustStatus).mockResolvedValue({ restricted: false, scripts: [] });
 });

@@ -169,7 +169,10 @@ impl SuiteRecorder {
         let error = failures.first().map(|f| f.2.to_owned());
         self.sink.writer.with_writer(move |c| {
             c.execute(
-                "UPDATE runs SET status=?1, error=?2, finished_at=?3 WHERE id=?4",
+                "UPDATE runs SET status=?1, error=COALESCE(?2, CASE WHEN ?1 IN ('failed','errored') THEN \
+                 (SELECT t.error FROM run_tests t WHERE t.run_id=?4 AND t.status IN ('failed','errored') AND t.error IS NOT NULL \
+                 AND NOT EXISTS (SELECT 1 FROM run_tests n WHERE n.run_id=t.run_id AND n.role=t.role AND n.test_path=t.test_path \
+                 AND n.data_row=t.data_row AND n.attempt>t.attempt) ORDER BY t.started_at LIMIT 1) END), finished_at=?3 WHERE id=?4",
                 params![st, error, now, id],
             )
             .map(|_| ())
@@ -421,7 +424,11 @@ impl Worker {
                     self.pending.clear();
                 }
                 let st = lc(&status);
-                let msg = error.map(|e| e.message);
+                let mut msg = error.map(|e| e.message);
+                // Step failures finish without a run-level message: take the failed step's.
+                if msg.is_none() && matches!(status, RunStatus::Failed | RunStatus::Errored) {
+                    msg = self.open.as_ref().and_then(|o| o.error.clone());
+                }
                 // The run status is the worst over all data rows; a row's own steps decide its status.
                 let row = self
                     .open
@@ -584,14 +591,20 @@ impl Worker {
                     serde_json::to_string(&r.heal_candidates).ok()
                 };
                 tx.execute(
-                    "INSERT INTO step_results (run_test_id,seq,parent_seq,test_path,step_id,action,status,soft,healed,locator_json,error_json,diagnostics_json,element_key,primary_locator_json,heal_candidates_json,started_at,duration_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                    "INSERT INTO step_results (run_test_id,seq,parent_seq,test_path,step_id,action,status,soft,healed,locator_json,error_json,diagnostics_json,element_key,primary_locator_json,heal_candidates_json,skip_reason,started_at,duration_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                     params![
                         p.run_test_id, r.seq, r.parent_seq, r.test_path, r.step_id, lc(&r.action),
                         lc(&r.status), r.soft, healed_flag, json(&r.locator), json(&r.error), p.diagnostics,
-                        r.element_key, json(&r.primary_locator), heal_cands_json,
+                        r.element_key, json(&r.primary_locator), heal_cands_json, r.skip_reason,
                         r.started_at, r.duration_ms
                     ],
                 )?;
+                // Read now: the `locator_health` insert below moves `last_insert_rowid`.
+                let sid = tx.last_insert_rowid();
+                if !matches!(
+                    r.status,
+                    noj_core::run::StepStatus::Skipped | noj_core::run::StepStatus::Ignored
+                ) {
                 if let Some(el_key) = &r.element_key {
                     let passed_inc = i64::from(r.status == noj_core::run::StepStatus::Passed);
                     let healed_inc = i64::from(r.status == noj_core::run::StepStatus::Healed);
@@ -616,8 +629,8 @@ impl Worker {
                         params![el_key, passed_inc, healed_inc, failed_inc, fail_at],
                     )?;
                 }
+                }
                 if let Some((rel, bytes)) = &p.artifact {
-                    let sid = tx.last_insert_rowid();
                     tx.execute(
                         "INSERT INTO artifacts (id,run_test_id,step_result_id,kind,rel_path,bytes,created_at) VALUES (?1,?2,?3,'screenshot',?4,?5,?6)",
                         params![art_id, p.run_test_id, sid, rel, bytes, now],

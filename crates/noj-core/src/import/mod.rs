@@ -84,9 +84,35 @@ pub(crate) fn slugify_name(name: &str) -> String {
         }
     }
     let trimmed = out.trim_end_matches('-');
-    if trimmed.is_empty() {
+    let slug: String = if trimmed.is_empty() {
         "imported-test".to_owned()
     } else {
         trimmed.chars().take(48).collect()
+    };
+    // Windows device names are refused by the store (noj-store path.rs `is_reserved`).
+    let reserved = matches!(slug.as_str(), "con" | "prn" | "aux" | "nul")
+        || (slug.len() == 4
+            && (slug.starts_with("com") || slug.starts_with("lpt"))
+            && matches!(slug.as_bytes()[3], b'1'..=b'9'));
+    if reserved {
+        format!("{slug}-test")
+    } else {
+        slug
+    }
+}
+
+pub(crate) fn warn_unrunnable(test: &Test, warnings: &mut Vec<String>) {
+    if test.steps.is_empty() {
+        warnings.push(format!("Test '{}' has no importable steps.", test.name));
+    }
+    for s in test
+        .steps
+        .iter()
+        .filter(|s| s.needs_target() && s.target.is_none())
+    {
+        warnings.push(format!(
+            "Test '{}', step {}: missing target; fill it in before running.",
+            test.name, s.id
+        ));
     }
 }

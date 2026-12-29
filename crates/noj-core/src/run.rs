@@ -18,7 +18,8 @@ lc_enum!(StepStatus {
     Failed,
     Errored,
     Skipped,
-    Healed
+    Healed,
+    Ignored
 });
 lc_enum!(RunStatus {
     Passed,
@@ -211,6 +212,9 @@ pub struct StepResult {
     pub element_key: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heal_candidates: Vec<HealCandidate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub skip_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -306,6 +310,9 @@ pub enum DriverError {
     NotActionable(String),
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// A failure the page agent classified; `Display` is its message.
+    #[error("{1}")]
+    Step(RunErrorCode, String),
     #[error("the browser closed")]
     BrowserGone,
     #[error("protocol error: {0}")]
@@ -341,6 +348,7 @@ mod tests {
                 primary_locator: None,
                 element_key: None,
                 heal_candidates: Vec::new(),
+                skip_reason: None,
             },
         };
         let v = serde_json::to_value(&e).unwrap();

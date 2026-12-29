@@ -118,6 +118,8 @@ fn script_step(id: &str, code: &str, opts: BTreeMap<String, serde_json::Value>) 
         value: Some(code.into()),
         options,
         enabled: true,
+        optional: false,
+        when: None,
         extra: serde_json::Map::new(),
     }
 }

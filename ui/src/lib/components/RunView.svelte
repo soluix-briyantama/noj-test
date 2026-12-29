@@ -121,7 +121,7 @@
       <div class="empty-state"><p>No steps recorded for this run.</p></div>
     {/if}
     {#each tests as t, ti (t.id)}
-      {#if tests.length > 1}<h3>Attempt {ti + 1} of {tests.length}</h3>{/if}
+      {#if run.kind === 'suite'}<h3>{t.testName}{t.attempt > 1 ? ` (attempt ${t.attempt})` : ''}</h3>{:else if tests.length > 1}<h3>Attempt {ti + 1} of {tests.length}</h3>{/if}
       <div class="table-wrap">
         <table class="steps run-steps-table" aria-label="Steps" aria-rowcount={t.steps.length + 1}>
           <thead>

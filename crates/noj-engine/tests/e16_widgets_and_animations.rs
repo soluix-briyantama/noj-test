@@ -161,6 +161,8 @@ async fn executes_ag_grid_datepicker_and_overlay_widgets() {
                     .clone(),
             ),
             enabled: true,
+            optional: false,
+            when: None,
             extra: Default::default(),
         },
         Step {
@@ -175,6 +177,8 @@ async fn executes_ag_grid_datepicker_and_overlay_widgets() {
                     .clone(),
             ),
             enabled: true,
+            optional: false,
+            when: None,
             extra: Default::default(),
         },
         Step {
@@ -189,6 +193,8 @@ async fn executes_ag_grid_datepicker_and_overlay_widgets() {
                     .clone(),
             ),
             enabled: true,
+            optional: false,
+            when: None,
             extra: Default::default(),
         },
     ];
@@ -216,6 +222,8 @@ async fn unknown_widget_adapter_fails_with_unsupported_action() {
                 .clone(),
         ),
         enabled: true,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     let (status, events) = run_steps(driver, steps, 1000).await;
@@ -247,6 +255,8 @@ async fn waits_for_animation_to_settle_or_fails_not_actionable() {
         value: None,
         options: None,
         enabled: true,
+        optional: false,
+        when: None,
         extra: Default::default(),
     };
     let (status, _) = run_steps(ok_driver, vec![click_step.clone()], 500).await;

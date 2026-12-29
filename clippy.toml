@@ -8,4 +8,6 @@ allow-expect-in-tests = true
 disallowed-types = [
   { path = "noj_driver::cdp::CdpSession", reason = "CDP types stay behind the driver port (CA-§8)" },
   { path = "noj_driver::webdriver::WebDriverSession", reason = "WebDriver types stay behind the driver port (CA-§8)" },
+  { path = "noj_http::http1::Http1Transport", reason = "HTTP transport types stay behind noj_http::port::HttpEngine (CA-§8)" },
+  { path = "noj_http::http2::Http2Transport", reason = "HTTP transport types stay behind noj_http::port::HttpEngine (CA-§8)" },
 ]

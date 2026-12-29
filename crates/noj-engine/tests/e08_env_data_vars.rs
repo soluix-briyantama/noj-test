@@ -127,6 +127,8 @@ fn step(id: &str, action: ActionKind, value: Option<&str>, target: Option<Target
         target,
         value: value.map(str::to_owned),
         options: None,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }
 }

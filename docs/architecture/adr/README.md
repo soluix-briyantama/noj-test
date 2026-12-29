@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-ADRs capture decisions that are costly to reverse. Format: MADR-lite (Status, Context, Decision, Consequences, Alternatives considered). Requirement tokens (R12.1, D2, NFR-3) refer to [requirements](../../product/requirements.md); `TS-§n` refers to [tech-stack](../tech-stack.md).
+ADRs capture decisions that are costly to reverse. Format: MADR-lite (Status, Context, Decision, Consequences, Alternatives considered). Requirement tokens (R12.1, D2, NFR-3) refer to [requirements](../../product/requirements.md); API tokens (`AR*`, `AD*`, `ANFR-*`) refer to [requirements-api](../../product/requirements-api.md); `TS-§n` refers to [tech-stack](../tech-stack.md).
 
 ## Index
 
@@ -23,6 +23,7 @@ ADRs capture decisions that are costly to reverse. Format: MADR-lite (Status, Co
 | [0015](0015-run-recording-and-history-store.md) | Run recording and history store | Accepted |
 | [0016](0016-updater-from-rust-no-ui-network.md) | Updater runs in Rust; the UI gets no network permission | Accepted |
 | [0017](0017-mobile-testing-adb-cdp-and-appium-webdriver.md) | Mobile testing via ADB-forwarded CDP (web) and loopback Appium WebDriver (native) | Proposed |
+| [0018](0018-api-module-and-modular-installer.md) | API testing module (`noj-http`), modular NSIS installer, and shared workspace | Accepted |
 
 ## Status values
 

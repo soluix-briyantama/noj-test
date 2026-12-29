@@ -14,4 +14,4 @@ seq: number, parentSeq: number | null, testPath: string, stepId: string, action:
 /**
  * ISO-8601 UTC, millisecond precision.
  */
-startedAt: string, durationMs: number, attempt: number, primaryLocator?: unknown, elementKey?: string | null, healCandidates?: Array<HealCandidate>, };
+startedAt: string, durationMs: number, attempt: number, primaryLocator?: unknown, elementKey?: string | null, healCandidates?: Array<HealCandidate>, skipReason?: string, };

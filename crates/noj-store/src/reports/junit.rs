@@ -1,5 +1,6 @@
 //! JUnit XML report generator (E07-S05).
-use crate::history::RunDetail;
+use crate::history::{RunDetail, RunTestDetail};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 fn xml_esc(s: &str) -> String {
@@ -18,14 +19,24 @@ fn xml_esc(s: &str) -> String {
 }
 
 pub fn render(detail: &RunDetail) -> String {
-    let total = detail.tests.len();
-    let failures = detail
+    // Only the last attempt of a retried test counts.
+    // ponytail: RunTestRow has no role; a setup sharing a path with a test would merge, add role to the key if that happens
+    let mut last: HashMap<(&str, u32), u32> = HashMap::new();
+    for t in &detail.tests {
+        let a = last
+            .entry((t.row.test_path.as_str(), t.row.data_row))
+            .or_default();
+        *a = (*a).max(t.row.attempt);
+    }
+    let cases: Vec<&RunTestDetail> = detail
         .tests
         .iter()
-        .filter(|t| t.row.status == "failed")
-        .count();
-    let errors = detail
-        .tests
+        .filter(|t| last.get(&(t.row.test_path.as_str(), t.row.data_row)) == Some(&t.row.attempt))
+        .collect();
+
+    let total = cases.len();
+    let failures = cases.iter().filter(|t| t.row.status == "failed").count();
+    let errors = cases
         .iter()
         .filter(|t| t.row.status == "errored" || t.row.status == "cancelled")
         .count();
@@ -43,7 +54,7 @@ pub fn render(detail: &RunDetail) -> String {
         total_secs
     );
 
-    for t in &detail.tests {
+    for t in cases {
         let secs = t.row.duration_ms.unwrap_or(0) as f64 / 1000.0;
         let case_name = if t.row.data_row > 0 {
             match &t.row.data_label {
@@ -61,7 +72,12 @@ pub fn render(detail: &RunDetail) -> String {
             secs
         );
 
-        let failed_step = t.steps.iter().find(|s| s.error.is_some());
+        let failed_step = t.steps.iter().find(|s| {
+            matches!(
+                s.status,
+                noj_core::run::StepStatus::Failed | noj_core::run::StepStatus::Errored
+            ) && s.error.is_some()
+        });
         if t.row.status != "passed" || failed_step.is_some() {
             out.push_str(">\n");
             let mut body = String::new();

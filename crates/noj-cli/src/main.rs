@@ -1,6 +1,6 @@
 //! Headless command line entry point (E10; zero Tauri linkage).
 #![allow(clippy::print_stdout, clippy::print_stderr)]
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use clap::{Arg, ArgAction, Command};
 use noj_core::run::{DriverError, RunEvent, RunSelection, RunStatus};
 use noj_core::testcase::ActionKind;
 use noj_core::{
-    match_tag_expression, resolve_locator_order, validate_suite, BrowserKind, IssueCode, Profile,
-    RunObserver, DEFAULT_SECRET_ENV,
+    callee_paths, match_tag_expression, resolve_locator_order, validate_suite, BrowserKind,
+    IssueCode, Profile, RunObserver, DEFAULT_SECRET_ENV,
 };
 use noj_driver::cdp::{CdpDriver, Emulation};
 use noj_driver::detect::{detect, DetectEnv, DetectedBrowser};
@@ -82,7 +82,7 @@ fn build_cli() -> Command {
                     Arg::new("data")
                         .long("data")
                         .value_name("PATH")
-                        .help("CSV or JSON data file (workspace-relative)"),
+                        .help("CSV, JSON, or Excel .xlsx data file (workspace-relative; append #SheetName for a specific sheet)"),
                 )
                 .arg(
                     Arg::new("workers")
@@ -286,6 +286,12 @@ fn cmd_validate(workspace_path: &str) -> u8 {
     };
     let columns = data_columns(&ws);
     let mut errors = 0usize;
+    // Reports the first broken file; enough to fail.
+    if let Err(e) = ws.list_environments() {
+        eprintln!("error: environments: {e}");
+        errors += 1;
+    }
+    let mut ids: BTreeMap<String, String> = BTreeMap::new();
     for t in &tests {
         match ws.read_test(&t.path) {
             Ok(view) => {
@@ -296,6 +302,23 @@ fn cmd_validate(workspace_path: &str) -> u8 {
                     );
                     errors += 1;
                     continue;
+                }
+                if let Some(test) = &view.test {
+                    if let Some(first) = ids.insert(test.id.as_str().to_owned(), t.path.clone()) {
+                        eprintln!(
+                            "error: test '{}': duplicate test id {} (also in '{first}')",
+                            t.path,
+                            test.id.as_str()
+                        );
+                        errors += 1;
+                    }
+                    let mut step_ids = BTreeSet::new();
+                    for step in &test.steps {
+                        if !step_ids.insert(step.id.as_str()) {
+                            eprintln!("error: test '{}': duplicate step id '{}'", t.path, step.id);
+                            errors += 1;
+                        }
+                    }
                 }
                 match ws.validate_test(&t.path) {
                     Ok(issues) => {
@@ -332,10 +355,38 @@ fn cmd_validate(workspace_path: &str) -> u8 {
     }
     match ws.list_suites() {
         Ok(suites) => {
+            let profiles = ws.list_profiles().0;
             for s in suites {
                 for msg in validate_suite(&s) {
                     eprintln!("error: suite '{}': {msg}", s.name);
                     errors += 1;
+                }
+                // Exact (case-sensitive) match, so a workspace behaves the same on every OS.
+                for p in s
+                    .tests
+                    .iter()
+                    .chain(s.setup.iter())
+                    .chain(s.teardown.iter())
+                {
+                    if !tests.iter().any(|t| t.path == *p) {
+                        eprintln!("error: suite '{}': references missing test '{p}'", s.name);
+                        errors += 1;
+                    }
+                }
+                if let Some(en) = &s.environment {
+                    if let Err(e) = ws.read_environment(en) {
+                        eprintln!("error: suite '{}': environment '{en}': {e}", s.name);
+                        errors += 1;
+                    }
+                }
+                if let Some(n) = &s.profile {
+                    if !profiles.iter().any(|(k, _)| k == n) {
+                        eprintln!(
+                            "error: suite '{}': profile '{n}' is not defined in workspace",
+                            s.name
+                        );
+                        errors += 1;
+                    }
                 }
             }
         }
@@ -400,6 +451,60 @@ fn export_requested_reports(
     Ok(())
 }
 
+/// Refuses, before any browser starts, tests that cannot load or need `--allow-scripts`.
+/// Callees are only checked for scripts: an unloadable one is left to the runtime.
+fn preflight_tests(
+    ws: &mut OpenWorkspace,
+    paths: Vec<String>,
+    allow_scripts: bool,
+) -> Result<(), u8> {
+    let mut queue: VecDeque<(String, bool)> = paths.into_iter().map(|p| (p, false)).collect();
+    let mut seen = BTreeSet::new();
+    while let Some((path, is_callee)) = queue.pop_front() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let view = match ws.read_test(&path) {
+            Ok(v) => v,
+            Err(_) if is_callee => continue,
+            Err(e) => {
+                eprintln!("error: cannot read test '{path}': {e}");
+                return Err(2);
+            }
+        };
+        if let Some(ro) = view.read_only {
+            if is_callee {
+                continue;
+            }
+            eprintln!(
+                "error: test '{path}' has unsupported schemaVersion {} (supported {})",
+                ro.found_version, ro.supported_version
+            );
+            return Err(2);
+        }
+        let Some(t) = view.test else {
+            if is_callee {
+                continue;
+            }
+            eprintln!("error: cannot load test '{path}'; run validate");
+            return Err(2);
+        };
+        if !allow_scripts && t.steps.iter().any(|s| s.action == ActionKind::Script) {
+            eprintln!(
+                "error: test '{path}' contains script step(s); pass --allow-scripts to allow script execution"
+            );
+            return Err(2);
+        }
+        queue.extend(
+            callee_paths(&t)
+                .into_iter()
+                .filter(|p| !p.contains("{{"))
+                .map(|p| (p, true)),
+        );
+    }
+    Ok(())
+}
+
 async fn cmd_run(matches: &clap::ArgMatches) -> u8 {
     let Some(workspace_path) = matches.get_one::<String>("workspace") else {
         eprintln!("error: missing workspace argument");
@@ -425,6 +530,10 @@ async fn cmd_run(matches: &clap::ArgMatches) -> u8 {
     if selectors != 1 {
         eprintln!("error: specify exactly one of --test, --suite, or --tag");
         return 2;
+    }
+
+    if record_video && !noj_driver::video::detect_ffmpeg().available {
+        eprintln!("warning: --record-video needs ffmpeg on PATH; no video will be recorded");
     }
 
     let mut cli_overrides = BTreeMap::new();
@@ -558,6 +667,36 @@ async fn cmd_run(matches: &clap::ArgMatches) -> u8 {
         profile.headless = Some(true);
     }
 
+    let test_paths = if test_arg.is_some() {
+        Vec::new()
+    } else if let Some(suite) = &suite {
+        match ws.resolve_suite_tests(suite) {
+            Ok(p) if !p.is_empty() => p,
+            Ok(_) => {
+                eprintln!("error: suite '{}' matched zero tests", suite.name);
+                return 2;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        }
+    } else {
+        tagged
+    };
+    if test_arg.is_none() {
+        let all = suite
+            .iter()
+            .flat_map(|s| s.setup.iter())
+            .chain(&test_paths)
+            .chain(suite.iter().flat_map(|s| s.teardown.iter()))
+            .cloned()
+            .collect();
+        if let Err(c) = preflight_tests(&mut ws, all, allow_scripts) {
+            return c;
+        }
+    }
+
     let detect_env = DetectEnv::from_process();
     let det = detect(&StdFileSystem, &detect_env);
     let wanted = profile.browser.as_deref().and_then(BrowserKind::from_name);
@@ -575,27 +714,8 @@ async fn cmd_run(matches: &clap::ArgMatches) -> u8 {
     };
 
     if let Some(test_path) = test_arg {
-        let view = match ws.read_test(test_path) {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("error: cannot read test '{test_path}': {e}");
-                return 2;
-            }
-        };
-        if let Some(ro) = view.read_only {
-            eprintln!(
-                "error: test '{test_path}' has unsupported schemaVersion {} (supported {})",
-                ro.found_version, ro.supported_version
-            );
-            return 2;
-        }
-        if let Some(t) = &view.test {
-            if !allow_scripts && t.steps.iter().any(|s| s.action == ActionKind::Script) {
-                eprintln!(
-                    "error: test '{test_path}' contains script step(s); pass --allow-scripts to allow script execution"
-                );
-                return 2;
-            }
+        if let Err(c) = preflight_tests(&mut ws, vec![test_path.clone()], allow_scripts) {
+            return c;
         }
         let snap = match ws.run_snapshot_with_env(test_path, env_arg.map(String::as_str)) {
             Ok(s) => s,
@@ -737,22 +857,10 @@ async fn cmd_run(matches: &clap::ArgMatches) -> u8 {
     }
 
     // Suite or tag execution
-    let (suite_name, test_paths, setup, teardown, suite_workers, fail_fast, retries) =
+    let (suite_name, setup, teardown, suite_workers, fail_fast, retries) =
         if let Some(suite) = suite {
-            let paths = match ws.resolve_suite_tests(&suite) {
-                Ok(p) if !p.is_empty() => p,
-                Ok(_) => {
-                    eprintln!("error: suite '{}' matched zero tests", suite.name);
-                    return 2;
-                }
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return 2;
-                }
-            };
             (
                 suite.name,
-                paths,
                 suite.setup,
                 suite.teardown,
                 suite.workers.and_then(|w| w.requested_count()),
@@ -761,7 +869,7 @@ async fn cmd_run(matches: &clap::ArgMatches) -> u8 {
             )
         } else {
             let expr = tag_arg.map_or("", String::as_str);
-            (format!("tag:{expr}"), tagged, None, None, None, false, 0)
+            (format!("tag:{expr}"), None, None, None, false, 0)
         };
 
     let (env_vars, env_secrets, rate_limit) = match environment {
