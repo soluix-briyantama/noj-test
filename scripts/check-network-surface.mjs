@@ -71,6 +71,85 @@ const walk = (dir) => {
 walk(join(root, 'crates'));
 walk(join(root, 'src-tauri', 'src'));
 
+// (e) telemetry/analytics/account SDK & endpoint guard (#693).
+const BANNED_PACKAGES = [
+  'sentry',
+  '@sentry/',
+  'posthog',
+  'amplitude',
+  'mixpanel',
+  'analytics-node',
+  'segment',
+  'datadog',
+  'firebase',
+  'auth0',
+  'clerk',
+  'supabase',
+  'telemetry-sdk',
+];
+
+const matchesBannedPackage = (pkgName) => {
+  const lower = pkgName.toLowerCase();
+  return BANNED_PACKAGES.some((banned) => {
+    if (banned.endsWith('/')) return lower.startsWith(banned);
+    return (
+      lower === banned ||
+      lower.startsWith(`${banned}-`) ||
+      lower.startsWith(`${banned}_`) ||
+      lower.startsWith(`@${banned}/`)
+    );
+  });
+};
+
+// Scan Cargo.lock package names.
+const cargoLock = read('Cargo.lock');
+for (const match of cargoLock.matchAll(/^name = "([^"]+)"$/gm)) {
+  const pkg = match[1];
+  if (matchesBannedPackage(pkg)) {
+    errors.push(`Cargo.lock: banned telemetry/analytics/auth-SaaS crate '${pkg}'`);
+  }
+}
+
+// Scan ui/package-lock.json package names.
+const uiPkgLock = JSON.parse(read('ui/package-lock.json'));
+for (const key of Object.keys(uiPkgLock.packages ?? {})) {
+  if (!key) continue;
+  const idx = key.lastIndexOf('node_modules/');
+  const pkg = idx >= 0 ? key.slice(idx + 'node_modules/'.length) : key;
+  if (matchesBannedPackage(pkg)) {
+    errors.push(`ui/package-lock.json: banned telemetry/analytics/auth-SaaS package '${pkg}'`);
+  }
+}
+
+// Scan crates/ & ui/src/ (excluding tests/ and *.test.ts) for banned telemetry endpoints.
+const BANNED_ENDPOINTS = [
+  'sentry.io',
+  'posthog.com',
+  'api.segment.io',
+  'google-analytics.com',
+  'mixpanel.com',
+  'amplitude.com',
+];
+
+const walkEndpoints = (dir) => {
+  for (const e of readdirSync(dir)) {
+    const p = join(dir, e);
+    if (statSync(p).isDirectory()) {
+      if (e === 'tests') continue;
+      walkEndpoints(p);
+    } else if (!e.endsWith('.test.ts')) {
+      const src = readFileSync(p, 'utf8');
+      for (const endpoint of BANNED_ENDPOINTS) {
+        if (src.includes(endpoint)) {
+          errors.push(`${p.replace(root + '/', '')} references banned endpoint '${endpoint}'`);
+        }
+      }
+    }
+  }
+};
+walkEndpoints(join(root, 'crates'));
+walkEndpoints(join(root, 'ui', 'src'));
+
 if (errors.length) {
   for (const e of errors) console.error(e);
   process.exit(1);

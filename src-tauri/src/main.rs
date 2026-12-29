@@ -20,8 +20,53 @@ use noj_store::{
 };
 use tauri::Manager;
 
+/// Allows ONLY local app-origin URLs in Tauri WebViews; blocks external remote origins
+/// and dangerous schemes (`javascript:`, `data:`, `file:`, etc.) (#692).
+pub(crate) fn is_allowed_webview_url(url: &str) -> bool {
+    if url == "about:blank" {
+        return true;
+    }
+
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+
+    let scheme_lower = scheme.to_ascii_lowercase();
+    let authority_lower = authority.to_ascii_lowercase();
+    match scheme_lower.as_str() {
+        "tauri" => authority_lower == "localhost",
+        "https" => authority_lower == "tauri.localhost",
+        "http" => {
+            if authority_lower == "tauri.localhost"
+                || authority_lower == "localhost"
+                || authority_lower == "127.0.0.1"
+            {
+                return true;
+            }
+            if let Some((host, port)) = authority_lower.rsplit_once(':') {
+                (host == "localhost" || host == "127.0.0.1")
+                    && !port.is_empty()
+                    && port.bytes().all(|b| b.is_ascii_digit())
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
 fn main() {
+    let nav_guard = tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard")
+        .on_navigation(|_window, url| is_allowed_webview_url(url.as_str()))
+        .build();
+
     let result = tauri::Builder::default()
+        .plugin(nav_guard)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
@@ -185,5 +230,49 @@ mod tests {
             .filter_map(|s| s.trim().rsplit("::").next().filter(|n| !n.is_empty()))
             .collect();
         assert_eq!(names, super::command_names::COMMANDS);
+    }
+
+    #[test]
+    fn webview_url_guard_allows_app_origins() {
+        for allowed in [
+            "tauri://localhost",
+            "tauri://localhost/index.html",
+            "https://tauri.localhost",
+            "https://tauri.localhost/app",
+            "http://tauri.localhost",
+            "http://tauri.localhost/app",
+            "http://localhost:5173",
+            "http://localhost:5173/workspace",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:1420/index.html",
+            "about:blank",
+        ] {
+            assert!(
+                super::is_allowed_webview_url(allowed),
+                "expected app origin {allowed} to be allowed"
+            );
+        }
+    }
+
+    #[test]
+    fn webview_url_guard_blocks_external_and_script_urls() {
+        for blocked in [
+            "https://evil.example",
+            "https://evil.example/phish",
+            "https://analytics.google.com/g/collect",
+            "http://example.com",
+            "https://tauri.localhost.evil.example",
+            "http://localhost@evil.example",
+            "http://127.0.0.1.evil.example",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+            "",
+        ] {
+            assert!(
+                !super::is_allowed_webview_url(blocked),
+                "expected external/unsafe URL {blocked} to be blocked"
+            );
+        }
     }
 }
