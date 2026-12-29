@@ -22,6 +22,11 @@ pub const MIGRATIONS: &[(u32, &str)] = &[
         include_str!("../../migrations/0005_step_status_ignored.sql"),
     ),
     (6, include_str!("../../migrations/0006_api_workspace.sql")),
+    (7, include_str!("../../migrations/0007_api_drafts.sql")),
+    (
+        8,
+        include_str!("../../migrations/0008_api_history_and_fts.sql"),
+    ),
 ];
 
 const DB: &str = "<database>";
@@ -97,11 +102,11 @@ mod tests {
              INSERT INTO run_tests (id,run_id,test_path,test_id,test_name,status,started_at) VALUES ('t1','r1','a','i','n','passed','2001-01-01T00:00:00.000Z');",
         )
         .unwrap();
-        assert_eq!(apply(&mut conn, MIGRATIONS).unwrap(), 6);
+        assert_eq!(apply(&mut conn, MIGRATIONS).unwrap(), 8);
         let v: u32 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 6);
+        assert_eq!(v, 8);
         let tables: i64 = conn
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('step_results','artifacts')",

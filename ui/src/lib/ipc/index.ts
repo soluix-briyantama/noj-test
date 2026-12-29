@@ -7,6 +7,13 @@ import type { ActiveModules } from './generated/ActiveModules';
 import type { ApiSendEventDto } from './generated/ApiSendEventDto';
 import type { ApiSendRequestDto } from './generated/ApiSendRequestDto';
 import type { FileFilterDto } from './generated/FileFilterDto';
+import type { ApiCollectionIndexDto } from './generated/ApiCollectionIndexDto';
+import type { ApiFolderIndexDto } from './generated/ApiFolderIndexDto';
+import type { ApiRequestMetaDto } from './generated/ApiRequestMetaDto';
+import type { ApiWorkspaceIndexDto } from './generated/ApiWorkspaceIndexDto';
+import type { EffectiveVarDto } from './generated/EffectiveVarDto';
+import type { HistoryEntryDto } from './generated/HistoryEntryDto';
+import type { HistorySearchDto } from './generated/HistorySearchDto';
 import type { ImplicitHeaderDto } from './generated/ImplicitHeaderDto';
 import type { ModulesStateDto } from './generated/ModulesStateDto';
 import type { SpoolPageDto } from './generated/SpoolPageDto';
@@ -110,6 +117,13 @@ export type {
   ApiSendEventDto,
   ApiSendRequestDto,
   FileFilterDto,
+  ApiCollectionIndexDto,
+  ApiFolderIndexDto,
+  ApiRequestMetaDto,
+  ApiWorkspaceIndexDto,
+  EffectiveVarDto,
+  HistoryEntryDto,
+  HistorySearchDto,
   ImplicitHeaderDto,
   ModulesStateDto,
   SpoolPageDto,
@@ -413,4 +427,27 @@ export const apiImplicitHeadersPreview = (
     contentLength,
     userHeaders,
     overrides,
+  });
+
+export const windowSetZoom = (factor: number) =>
+  call<number>('window_set_zoom', { factor });
+export const apiCollectionList = () =>
+  call<ApiWorkspaceIndexDto>('api_collection_list');
+export const apiHistorySearch = (query: HistorySearchDto) =>
+  call<HistoryEntryDto[]>('api_history_search', { query });
+export const apiHistoryPin = (id: string, pinned: boolean) =>
+  call<void>('api_history_pin', { id, pinned });
+export const apiHistoryDelete = (id: string) =>
+  call<void>('api_history_delete', { id });
+export const apiHistoryClear = (includePinned: boolean) =>
+  call<number>('api_history_clear', { includePinned });
+export const apiEnvEffectiveVars = (
+  envName: string | null,
+  collectionVars: Record<string, string>,
+  folderVars: Array<Record<string, string>>,
+) =>
+  call<EffectiveVarDto[]>('api_env_effective_vars', {
+    envName,
+    collectionVars,
+    folderVars,
   });
