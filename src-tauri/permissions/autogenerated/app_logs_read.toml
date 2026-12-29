@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-logs-read"
+description = "Enables the app_logs_read command without any pre-configured scope."
+commands.allow = ["app_logs_read"]
+
+[[permission]]
+identifier = "deny-app-logs-read"
+description = "Denies the app_logs_read command without any pre-configured scope."
+commands.deny = ["app_logs_read"]

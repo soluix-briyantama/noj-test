@@ -4,6 +4,7 @@ pub mod collections;
 pub mod environments;
 pub mod history;
 pub mod pipeline;
+pub mod search;
 
 use std::sync::Arc;
 

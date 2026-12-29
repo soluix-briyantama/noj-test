@@ -2294,6 +2294,7 @@ dependencies = [
  "keyring",
  "noj-core",
  "notify-debouncer-full",
+ "ring",
  "rusqlite",
  "serde",
  "serde-saphyr",

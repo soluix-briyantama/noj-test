@@ -94,4 +94,10 @@ pub const COMMANDS: &[&str] = &[
     "api_history_clear",
     "api_env_effective_vars",
     "api_copy_secret_with_autoclear",
+    "app_logs_read",
+    "app_logs_clear",
+    "api_secret_mark_from_finding",
+    "app_shortcuts_get",
+    "app_shortcuts_set",
+    "app_purge_local_data",
 ];

@@ -1,8 +1,10 @@
 //! Process-wide state managed by Tauri.
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
+use crate::logging::AppLogRing;
 use noj_core::{ActiveModules, SecretStore};
 use noj_driver::port::BrowserDriver;
 use noj_engine::{RecorderHandle, RunHandle};
@@ -37,6 +39,10 @@ pub struct AppState {
     pub api_sends: Arc<Mutex<HashMap<String, CancellationToken>>>,
     /// >5 MiB response body disk spool for paginated reads and streaming save.
     pub response_spool: Arc<ResponseSpool>,
+    /// Application data directory (`app.path().app_data_dir()`).
+    pub app_data_dir: PathBuf,
+    /// Bounded local redacted app/crash log ring file (`<app_data_dir>/logs/app.log`).
+    pub app_logs: Arc<AppLogRing>,
 }
 
 /// Reads `<exe_dir>/modules.json` if present and valid; otherwise defaults to both modules enabled.

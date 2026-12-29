@@ -287,7 +287,7 @@ mod tests {
             .unwrap();
         assert_eq!(fk, 1);
         let r = s.reader().unwrap();
-        assert_eq!(pragma(&r, "user_version"), "8");
+        assert_eq!(pragma(&r, "user_version"), "9");
         assert_eq!(pragma(&r, "journal_mode"), "wal");
         assert_eq!(pragma(&r, "integrity_check"), "ok");
         let tables: i64 = r
@@ -309,7 +309,7 @@ mod tests {
         drop(r);
         drop(s);
         let s = SqliteHistoryStore::open(&p, clock()).unwrap();
-        assert_eq!(pragma(&s.reader().unwrap(), "user_version"), "8");
+        assert_eq!(pragma(&s.reader().unwrap(), "user_version"), "9");
     }
 
     #[test]
@@ -328,7 +328,7 @@ mod tests {
             err,
             StoreError::UnsupportedSchemaVersion {
                 found: 99,
-                supported: 8,
+                supported: 9,
                 ..
             }
         ));

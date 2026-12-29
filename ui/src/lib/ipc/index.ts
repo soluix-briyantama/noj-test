@@ -11,8 +11,10 @@ import type { ApiCollectionIndexDto } from './generated/ApiCollectionIndexDto';
 import type { ApiFolderIndexDto } from './generated/ApiFolderIndexDto';
 import type { ApiRequestMetaDto } from './generated/ApiRequestMetaDto';
 import type { ApiWorkspaceIndexDto } from './generated/ApiWorkspaceIndexDto';
+import type { AppLogEntryDto } from './generated/AppLogEntryDto';
 import type { EffectiveVarDto } from './generated/EffectiveVarDto';
 import type { HistoryEntryDto } from './generated/HistoryEntryDto';
+import type { PurgeSummaryDto } from './generated/PurgeSummaryDto';
 import type { HistorySearchDto } from './generated/HistorySearchDto';
 import type { ImplicitHeaderDto } from './generated/ImplicitHeaderDto';
 import type { ModulesStateDto } from './generated/ModulesStateDto';
@@ -121,8 +123,10 @@ export type {
   ApiFolderIndexDto,
   ApiRequestMetaDto,
   ApiWorkspaceIndexDto,
+  AppLogEntryDto,
   EffectiveVarDto,
   HistoryEntryDto,
+  PurgeSummaryDto,
   HistorySearchDto,
   ImplicitHeaderDto,
   ModulesStateDto,
@@ -459,3 +463,25 @@ export const apiCopySecretWithAutoclear = (
     secretValue,
     clearAfterSecs: clearAfterSecs ?? null,
   });
+
+export const appLogsRead = (limit?: number | null) =>
+  call<AppLogEntryDto[]>('app_logs_read', { limit: limit ?? null });
+export const appLogsClear = () => call<void>('app_logs_clear');
+export const apiSecretMarkFromFinding = (
+  env: string,
+  secretName: string,
+  secretValue: string,
+  sourceText: string,
+) =>
+  call<string>('api_secret_mark_from_finding', {
+    env,
+    secretName,
+    secretValue,
+    sourceText,
+  });
+export const appShortcutsGet = () =>
+  call<Record<string, string>>('app_shortcuts_get');
+export const appShortcutsSet = (bindings: Record<string, string>) =>
+  call<Record<string, string>>('app_shortcuts_set', { bindings });
+export const appPurgeLocalData = (confirmPhrase: string) =>
+  call<PurgeSummaryDto>('app_purge_local_data', { confirmPhrase });
