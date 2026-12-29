@@ -408,3 +408,74 @@ fn cli_run_pass_fail_and_report_export_when_browser_installed() {
         .unwrap();
     assert_eq!(out_fail.status.code(), Some(1));
 }
+
+#[test]
+fn cli_gates_web_subcommands_when_web_module_disabled_and_allows_overrides() {
+    let (ws_tmp, _ws) = setup_workspace();
+    let mod_tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        mod_tmp.path().join("modules.json"),
+        br#"{"web":false,"api":true}"#,
+    )
+    .unwrap();
+
+    let ws_str = ws_tmp.path().to_str().unwrap();
+
+    // Without override, list / validate / run all exit 2 with remediation message.
+    for args in [
+        vec!["list", ws_str],
+        vec!["validate", ws_str],
+        vec!["run", ws_str, "--test", "hello"],
+    ] {
+        let out = cli_bin()
+            .env("NOJ_MODULES_DIR", mod_tmp.path())
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}; stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("NOJ Web Test module is disabled in modules.json"),
+            "missing remediation message for {args:?}: {stderr}"
+        );
+    }
+
+    // --module api does not unlock web subcommands.
+    let out_api_only = cli_bin()
+        .env("NOJ_MODULES_DIR", mod_tmp.path())
+        .args(["--module", "api", "list", ws_str])
+        .output()
+        .unwrap();
+    assert_eq!(out_api_only.status.code(), Some(2));
+
+    // --allow-all-modules unlocks web subcommands (before or after subcommand).
+    let out_allow = cli_bin()
+        .env("NOJ_MODULES_DIR", mod_tmp.path())
+        .args(["--allow-all-modules", "list", ws_str])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_allow.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out_allow.stderr)
+    );
+
+    // --module web unlocks web subcommands.
+    let out_web = cli_bin()
+        .env("NOJ_MODULES_DIR", mod_tmp.path())
+        .args(["validate", ws_str, "--module", "web"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_web.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out_web.stderr)
+    );
+}

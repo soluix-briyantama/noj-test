@@ -73,6 +73,14 @@
     "allow-workspace-preview-zip",
     "allow-workspace-import-zip",
     "allow-workspace-trust-status",
-    "allow-workspace-trust-accept"
+    "allow-workspace-trust-accept",
+    "allow-app-modules-get",
+    "allow-app-modules-set",
+    "allow-api-send-start",
+    "allow-api-send-cancel",
+    "allow-host-pick-file",
+    "allow-host-save-file",
+    "allow-host-clipboard-write",
+    "allow-host-reveal-in-folder"
   ]
 }

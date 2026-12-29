@@ -84,5 +84,6 @@ pub use visual::{
     compare_png, validate_baseline_name, validate_png_bytes, VisualDiff, VisualDiffError,
 };
 pub use workspace::{
-    Extra, Geolocation, Profile, Retention, Settings, Viewport, Workspace, WorkspaceHeader,
+    ActiveModules, Extra, Geolocation, Profile, Retention, Settings, Viewport, Workspace,
+    WorkspaceHeader,
 };

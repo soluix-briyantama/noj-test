@@ -15,7 +15,9 @@ scripting = ["dep:rquickjs"]
 [dependencies]
 noj-core = { path = "../noj-core" }
 noj-driver = { path = "../noj-driver" }
+noj-http = { path = "../noj-http" }
 async-trait = "0.1"
+bytes = "1"
 tokio = { version = "1", default-features = false, features = ["rt", "time", "sync", "macros"] }
 tokio-util = { version = "0.7", default-features = false }
 serde_json = "1"
@@ -26,4 +28,5 @@ rquickjs = { version = "0.15", optional = true }
 [dev-dependencies]
 tempfile = "3"
 noj-driver = { path = "../noj-driver", features = ["fake"] }
+noj-http = { path = "../noj-http", features = ["fake"] }
 tokio = { version = "1", features = ["rt-multi-thread", "test-util", "macros", "time", "sync", "net", "io-util"] }

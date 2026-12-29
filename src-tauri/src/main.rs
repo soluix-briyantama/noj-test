@@ -1,6 +1,8 @@
 //! noj-test desktop shell. Wiring only; behavior lives in the inner crates.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[path = "commands/api.rs"]
+mod api_commands;
 #[cfg(test)]
 mod command_names;
 mod commands;
@@ -8,6 +10,7 @@ mod dto;
 mod state;
 mod update;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use noj_store::{
@@ -35,6 +38,10 @@ fn main() {
                 op_lock: Arc::new(Mutex::new(())),
                 run: Arc::new(Mutex::new(None)),
                 recorder: Arc::new(Mutex::new(None)),
+                http: noj_http::default_engine(),
+                installed_modules: state::load_installed_modules(),
+                modules_override: Arc::new(Mutex::new(None)),
+                api_sends: Arc::new(Mutex::new(HashMap::new())),
             });
             Ok(())
         })
@@ -107,6 +114,14 @@ fn main() {
             commands::workspace_import_zip,
             commands::workspace_trust_status,
             commands::workspace_trust_accept,
+            api_commands::app_modules_get,
+            api_commands::app_modules_set,
+            api_commands::api_send_start,
+            api_commands::api_send_cancel,
+            api_commands::host_pick_file,
+            api_commands::host_save_file,
+            api_commands::host_clipboard_write,
+            api_commands::host_reveal_in_folder,
         ])
         .build(tauri::generate_context!());
     match result {

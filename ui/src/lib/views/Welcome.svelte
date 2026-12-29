@@ -4,6 +4,7 @@
   import { pickFolder } from '../ipc';
   import { describeError } from '../ipc/errors';
   import { workspace } from '../state/workspace.svelte';
+  import { modules } from '../state/modules.svelte';
   import { browsers } from '../state/browsers.svelte';
   import BrowserStatus from '../components/BrowserStatus.svelte';
   import BrandMark from '../components/BrandMark.svelte';
@@ -13,7 +14,7 @@
   import { theme } from '../theme.svelte';
 
   onMount(() => {
-    void browsers.detect();
+    if (modules.effective.web) void browsers.detect();
     void update.init();
   });
 
@@ -45,6 +46,13 @@
   <button
     type="button"
     class="btn icon"
+    aria-label="Settings"
+    title="Settings"
+    onclick={() => (modules.settingsOpen = true)}
+  ><i class="ic ic-gear" aria-hidden="true"></i></button>
+  <button
+    type="button"
+    class="btn icon"
     aria-label={theme.current === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
     title={theme.current === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
     onclick={() => theme.toggle()}
@@ -65,7 +73,7 @@
   </div>
   {#if workspace.busy}<p class="meta" role="status">Working…</p>{/if}
   {#if workspace.error && createPath === null}<p class="error" role="alert">{describeError(workspace.error, workspace.errorOp)}</p>{/if}
-  <BrowserStatus />
+  {#if modules.effective.web}<BrowserStatus />{/if}
   <section class="card" aria-label="Recent workspaces">
     <h2>Recent</h2>
     {#if workspace.recent.length}

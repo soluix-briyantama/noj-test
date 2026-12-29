@@ -1,10 +1,12 @@
 //! Process-wide state managed by Tauri.
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
-use noj_core::SecretStore;
+use noj_core::{ActiveModules, SecretStore};
 use noj_driver::port::BrowserDriver;
 use noj_engine::{RecorderHandle, RunHandle};
+use noj_http::port::HttpEngine;
 use noj_store::{AppSettingsStore, Deps, OpenWorkspace, RecentWorkspaces, WorkspaceTrustStore};
 
 #[derive(Clone)]
@@ -23,6 +25,31 @@ pub struct AppState {
     pub run: RunSlot,
     /// The single active recorder session, if any (E05-S04).
     pub recorder: Arc<Mutex<Option<ActiveRecorder>>>,
+    /// Outbound HTTP engine port for the API workbench (E18-S01-T03).
+    pub http: Arc<dyn HttpEngine>,
+    /// Installed modules resolved from `<exe_dir>/modules.json` (defaults to both enabled).
+    pub installed_modules: ActiveModules,
+    /// Optional user override for active modules (at least one module must remain enabled).
+    pub modules_override: Arc<Mutex<Option<ActiveModules>>>,
+    /// In-flight API send cancellation tokens keyed by `send_id`.
+    pub api_sends: Arc<Mutex<HashMap<String, CancellationToken>>>,
+}
+
+/// Reads `<exe_dir>/modules.json` if present and valid; otherwise defaults to both modules enabled.
+pub fn load_installed_modules() -> ActiveModules {
+    let Ok(exe) = std::env::current_exe() else {
+        return ActiveModules::default();
+    };
+    let Some(dir) = exe.parent() else {
+        return ActiveModules::default();
+    };
+    let Ok(bytes) = std::fs::read(dir.join("modules.json")) else {
+        return ActiveModules::default();
+    };
+    match serde_json::from_slice::<ActiveModules>(&bytes) {
+        Ok(m) if m.is_valid() => m,
+        _ => ActiveModules::default(),
+    }
 }
 
 pub struct ActiveRecorder {

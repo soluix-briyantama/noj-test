@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use noj_core::FileSystem;
+use noj_core::{ActiveModules, FileSystem};
 use serde::{Deserialize, Serialize};
 
 use crate::atomic::atomic_write;
@@ -11,12 +11,56 @@ use crate::error::StoreError;
 
 const FILE_NAME: &str = "app-settings.json";
 const SCHEMA: u32 = 1;
+pub const MODULES_MANIFEST_FILE: &str = "modules.json";
+
+/// Resolves installed modules from `<exe_dir>/modules.json`.
+/// Missing, unreadable, corrupt, or invalid (`{ web: false, api: false }`) files
+/// default to `ActiveModules::default()` (`{ web: true, api: true }`, AR30.4).
+pub fn resolve_installed_modules(fs: &dyn FileSystem, exe_dir: Option<&Path>) -> ActiveModules {
+    let Some(dir) = exe_dir else {
+        return ActiveModules::default();
+    };
+    let path = dir.join(MODULES_MANIFEST_FILE);
+    let Ok(bytes) = fs.read(&path) else {
+        return ActiveModules::default();
+    };
+    match serde_json::from_slice::<ActiveModules>(&bytes) {
+        Ok(m) if m.is_valid() => m,
+        _ => ActiveModules::default(),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     /// SEC-89: update checks are opt-in.
     pub update_check: bool,
+    /// User override of installed modules (Option A modular install, E18-S02).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modules_override: Option<ActiveModules>,
+}
+
+impl AppSettings {
+    pub fn effective_modules(&self, installed: ActiveModules) -> ActiveModules {
+        self.modules_override
+            .filter(|m| m.is_valid())
+            .unwrap_or(installed)
+    }
+
+    pub fn set_modules_override(
+        &mut self,
+        override_modules: Option<ActiveModules>,
+    ) -> Result<(), StoreError> {
+        if let Some(m) = override_modules {
+            if !m.is_valid() {
+                return Err(StoreError::InvalidArgument(
+                    "at least one module (web or api) must remain enabled".into(),
+                ));
+            }
+        }
+        self.modules_override = override_modules;
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,6 +120,15 @@ impl AppSettingsStore {
         settings.update_check = enabled;
         self.save(settings)
     }
+
+    pub fn set_modules_override(
+        &self,
+        override_modules: Option<ActiveModules>,
+    ) -> Result<(), StoreError> {
+        let mut settings = self.load()?;
+        settings.set_modules_override(override_modules)?;
+        self.save(settings)
+    }
 }
 
 #[cfg(test)]
@@ -114,5 +167,94 @@ mod tests {
         assert!(!store.get().unwrap().update_check);
         store.set_update_check(true).unwrap();
         assert!(store.get().unwrap().update_check);
+    }
+
+    #[test]
+    fn missing_corrupt_and_invalid_modules_manifest_default_to_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = StdFileSystem;
+        let all = ActiveModules::default();
+
+        assert_eq!(resolve_installed_modules(&fs, None), all);
+        assert_eq!(resolve_installed_modules(&fs, Some(dir.path())), all);
+
+        let manifest = dir.path().join(MODULES_MANIFEST_FILE);
+        std::fs::write(&manifest, b"{not json").unwrap();
+        assert_eq!(resolve_installed_modules(&fs, Some(dir.path())), all);
+
+        std::fs::write(&manifest, br#"{"web":false,"api":false}"#).unwrap();
+        assert_eq!(resolve_installed_modules(&fs, Some(dir.path())), all);
+    }
+
+    #[test]
+    fn valid_modules_manifest_is_resolved() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = StdFileSystem;
+        let manifest = dir.path().join(MODULES_MANIFEST_FILE);
+
+        std::fs::write(&manifest, br#"{"web":false,"api":true}"#).unwrap();
+        assert_eq!(
+            resolve_installed_modules(&fs, Some(dir.path())),
+            ActiveModules {
+                web: false,
+                api: true
+            }
+        );
+
+        std::fs::write(&manifest, br#"{"web":true,"api":false}"#).unwrap();
+        assert_eq!(
+            resolve_installed_modules(&fs, Some(dir.path())),
+            ActiveModules {
+                web: true,
+                api: false
+            }
+        );
+    }
+
+    #[test]
+    fn modules_override_precedence_and_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = setup(dir.path());
+        let installed = ActiveModules {
+            web: false,
+            api: true,
+        };
+
+        // Backward-compatible legacy settings file without modulesOverride
+        std::fs::create_dir_all(dir.path().join("app")).unwrap();
+        std::fs::write(
+            dir.path().join("app").join(FILE_NAME),
+            br#"{"schemaVersion":1,"settings":{"updateCheck":true}}"#,
+        )
+        .unwrap();
+        let legacy = store.get().unwrap();
+        assert!(legacy.update_check);
+        assert_eq!(legacy.modules_override, None);
+        assert_eq!(legacy.effective_modules(installed), installed);
+
+        // Reject { web: false, api: false }
+        let err = store
+            .set_modules_override(Some(ActiveModules {
+                web: false,
+                api: false,
+            }))
+            .unwrap_err();
+        assert!(matches!(err, StoreError::InvalidArgument(_)));
+
+        // Valid override wins over installed
+        let both = ActiveModules {
+            web: true,
+            api: true,
+        };
+        store.set_modules_override(Some(both)).unwrap();
+        let loaded = store.get().unwrap();
+        assert_eq!(loaded.modules_override, Some(both));
+        assert_eq!(loaded.effective_modules(installed), both);
+
+        // Clearing override falls back to installed
+        store.set_modules_override(None).unwrap();
+        let cleared = store.get().unwrap();
+        assert_eq!(cleared.modules_override, None);
+        assert_eq!(cleared.effective_modules(installed), installed);
     }
 }
