@@ -147,13 +147,13 @@ describe('VFE Lossless Golden Parity & Performance Benchmarks (AR3.13)', () => {
       expect(jumpItems.length).toBeLessThan(60);
     }
 
-    // Measure 15 consecutive smooth-scroll frames (2 rows / 68px per frame) from mid-tree
+    // Measure 20 consecutive smooth-scroll frames (2 rows / 68px per frame) from mid-tree
     const baseOffset = Math.floor(maxScroll / 2);
     treeEl!.scrollTop = baseOffset;
     treeEl!.dispatchEvent(new Event('scroll'));
     await tick();
 
-    const steps = 15;
+    const steps = 20;
     const stepPx = rowHeight * 2;
     const durations: number[] = [];
     const firstIds: string[] = [];

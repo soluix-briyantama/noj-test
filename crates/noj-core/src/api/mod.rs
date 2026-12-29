@@ -21,6 +21,7 @@ pub mod secrets;
 pub mod signing;
 pub mod url_validation;
 pub mod vars;
+pub mod verification;
 
 pub use auth::{
     ApiKeyAuthScheme, ApiKeyPlacement, AuthApplyTarget, AuthConfig, AuthError, AuthRegistry,
