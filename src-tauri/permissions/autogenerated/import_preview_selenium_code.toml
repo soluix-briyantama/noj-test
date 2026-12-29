@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-preview-selenium-code"
+description = "Enables the import_preview_selenium_code command without any pre-configured scope."
+commands.allow = ["import_preview_selenium_code"]
+
+[[permission]]
+identifier = "deny-import-preview-selenium-code"
+description = "Denies the import_preview_selenium_code command without any pre-configured scope."
+commands.deny = ["import_preview_selenium_code"]

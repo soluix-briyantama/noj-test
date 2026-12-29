@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-side-file"
+description = "Enables the export_side_file command without any pre-configured scope."
+commands.allow = ["export_side_file"]
+
+[[permission]]
+identifier = "deny-export-side-file"
+description = "Denies the export_side_file command without any pre-configured scope."
+commands.deny = ["export_side_file"]

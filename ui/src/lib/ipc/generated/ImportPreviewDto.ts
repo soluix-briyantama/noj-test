@@ -2,4 +2,4 @@
 import type { ImportPreviewTestDto } from "./ImportPreviewTestDto";
 import type { UnmappedItem } from "./UnmappedItem";
 
-export type ImportPreviewDto = { tests: Array<ImportPreviewTestDto>, conflicts: Array<string>, unmapped: Array<UnmappedItem>, warnings: Array<string>, };
+export type ImportPreviewDto = { tests: Array<ImportPreviewTestDto>, elementCount: number, suiteCount: number, environmentCount: number, dataFileCount: number, conflicts: Array<string>, unmapped: Array<UnmappedItem>, warnings: Array<string>, };

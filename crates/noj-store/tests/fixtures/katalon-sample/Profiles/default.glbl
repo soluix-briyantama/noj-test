@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<GlobalVariableEntities>
+   <description>Default sample profile</description>
+   <name>default</name>
+   <tag></tag>
+   <defaultProfile>true</defaultProfile>
+   <GlobalVariableEntity>
+      <description>Base application URL</description>
+      <initValue>'https://app.example.test'</initValue>
+      <name>baseUrl</name>
+   </GlobalVariableEntity>
+   <GlobalVariableEntity>
+      <description>Demo user email</description>
+      <initValue>'tester@example.test'</initValue>
+      <name>demoEmail</name>
+   </GlobalVariableEntity>
+   <GlobalVariableEntity>
+      <description>Demo user password (must be converted to secret reference)</description>
+      <initValue>'placeholder-not-real-password'</initValue>
+      <name>userPassword</name>
+   </GlobalVariableEntity>
+</GlobalVariableEntities>

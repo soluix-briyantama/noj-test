@@ -210,6 +210,49 @@ pub const ERROR_CODES: &[ErrorCodeDef] = &[
         cause: "At least one module (Web or API) must remain enabled.",
         remediation: "Keep either Web Test or API Test enabled in Settings.",
     },
+    // Signature generation & verification (E-SIG-001..006)
+    ErrorCodeDef {
+        code: "E-SIG-001",
+        module: "SIG",
+        title: "Invalid PEM Private Key",
+        cause: "The supplied private key is not a valid PEM-encoded PKCS#1 or PKCS#8 RSA key.",
+        remediation: "Export a valid RSA private key in PEM format and re-import it.",
+    },
+    ErrorCodeDef {
+        code: "E-SIG-002",
+        module: "SIG",
+        title: "Wrong Private Key Passphrase",
+        cause: "The encrypted PEM private key could not be decrypted with the provided passphrase.",
+        remediation: "Verify the private key passphrase and try importing again.",
+    },
+    ErrorCodeDef {
+        code: "E-SIG-003",
+        module: "SIG",
+        title: "Unsupported Private Key Type",
+        cause: "The private key algorithm or PEM encryption cipher is not supported for RSA PKCS#1 v1.5 signing.",
+        remediation: "Convert the key to an RSA PKCS#8 key encrypted with AES-256-CBC (openssl pkcs8 -topk8 -v2 aes-256-cbc).",
+    },
+    ErrorCodeDef {
+        code: "E-SIG-004",
+        module: "SIG",
+        title: "Missing Signing Secret",
+        cause: "The active signature profile references a signing secret or private key that has no value.",
+        remediation: "Configure the signing secret or import the RSA private key in the Signature tab.",
+    },
+    ErrorCodeDef {
+        code: "E-SIG-005",
+        module: "SIG",
+        title: "Signing Transform Failed",
+        cause: "A component transform in the signature pipeline failed (for example invalid JSON or invalid hex input).",
+        remediation: "Inspect the component input and transform chain in the Signature preview.",
+    },
+    ErrorCodeDef {
+        code: "E-SIG-006",
+        module: "SIG",
+        title: "Body Placement Invalid JSON",
+        cause: "Signature placement targets a JSON body field, but the request body is not a valid JSON object.",
+        remediation: "Ensure the request body is a valid JSON object or change the signature placement target.",
+    },
 ];
 
 /// Looks up an error code definition by exact code string (e.g. `"E-HTTP-001"`).
@@ -247,6 +290,8 @@ mod tests {
             "E-AUTH-003",
             "E-MOD-001",
             "E-MOD-002",
+            "E-SIG-001",
+            "E-SIG-006",
         ] {
             assert!(lookup_error_code(expected).is_some(), "missing {expected}");
         }
