@@ -145,6 +145,41 @@ impl WorkspaceRoot {
     }
 }
 
+/// Converts an absolute or relative path inside `root` into a portable POSIX relative path
+/// (`/` separators, no `..` escape).
+pub fn normalize_workspace_rel_path(
+    root: &WorkspaceRoot,
+    target: &Path,
+) -> Result<String, StoreError> {
+    if !target.is_absolute() {
+        let raw = target.to_string_lossy();
+        return Ok(root.resolve(&raw)?.rel().to_owned());
+    }
+
+    let candidate = if let Ok(canon) = std::fs::canonicalize(target) {
+        canon
+    } else {
+        let mut normalized = PathBuf::new();
+        for comp in target.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    if !normalized.pop() {
+                        return Err(bad(&target.to_string_lossy(), "escapes workspace"));
+                    }
+                }
+                other => normalized.push(other.as_os_str()),
+            }
+        }
+        normalized
+    };
+
+    let Some(wp) = root.relativize(&candidate) else {
+        return Err(bad(&target.to_string_lossy(), "escapes workspace"));
+    };
+    Ok(root.resolve(wp.rel())?.rel().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +259,37 @@ mod tests {
         }
         assert_eq!(reason(&r, "link/new.yml"), "escapes workspace");
         assert_eq!(reason(&r, "link"), "escapes workspace");
+    }
+
+    #[test]
+    fn normalize_workspace_rel_path_handles_relative_absolute_and_escape() {
+        let (_d, r) = root();
+        assert_eq!(
+            normalize_workspace_rel_path(&r, Path::new(r"collections\users\get.yml")).unwrap(),
+            "collections/users/get.yml"
+        );
+        let abs_inside = r
+            .canonical()
+            .join("collections")
+            .join("users")
+            .join("get.yml");
+        assert_eq!(
+            normalize_workspace_rel_path(&r, &abs_inside).unwrap(),
+            "collections/users/get.yml"
+        );
+        let abs_with_dotdot = r
+            .canonical()
+            .join("collections")
+            .join("users")
+            .join("..")
+            .join("posts")
+            .join("list.yml");
+        assert_eq!(
+            normalize_workspace_rel_path(&r, &abs_with_dotdot).unwrap(),
+            "collections/posts/list.yml"
+        );
+        assert!(normalize_workspace_rel_path(&r, Path::new("../outside.yml")).is_err());
+        let other = tempfile::tempdir().unwrap();
+        assert!(normalize_workspace_rel_path(&r, &other.path().join("x.yml")).is_err());
     }
 }

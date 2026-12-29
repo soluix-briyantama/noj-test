@@ -1,9 +1,14 @@
 //! Workspace files and SQLite persistence.
 
+pub mod api_db;
+pub mod api_env_store;
+pub mod api_workspace;
 pub mod app_settings;
 pub mod archive;
 pub mod atomic;
+pub mod backup;
 pub mod baselines;
+pub mod batch;
 pub mod clock;
 pub mod data;
 pub mod drafts;
@@ -13,6 +18,7 @@ pub mod error;
 pub mod fs;
 pub mod history;
 pub mod ids;
+pub mod lock;
 pub mod manifest;
 pub mod path;
 pub mod recent;
@@ -28,13 +34,27 @@ pub mod watch;
 pub mod xlsx;
 pub mod yaml;
 
+pub use api_db::{
+    open_workspace_db, reset_workspace_db, with_wal_retry, workspace_db_path, WORKSPACE_DB_FILE,
+};
+pub use api_env_store::{save_environment_initial_only, ApiEnvCurrentStore};
+pub use api_workspace::{
+    serialize_api_yaml_checked, ApiCollectionIndex, ApiFolderIndex, ApiRequestMeta,
+    ApiWorkspaceIndex, ApiWorkspaceRepo, COLLECTIONS_DIR, COLLECTION_FILE, FOLDER_FILE,
+    REQUEST_EXT, REQUEST_SUFFIX,
+};
 pub use app_settings::{AppSettings, AppSettingsStore};
 pub use archive::{
     commit_import_report, detect_conflicts, export_workspace_zip, import_workspace_zip,
     preview_workspace_zip, ImportCommitSummary, ZipExportSummary, ZipImportSummary, ZipPreview,
 };
 pub use atomic::{atomic_write, clean_stale_temps, TEMP_SUFFIX};
+pub use backup::{
+    backup_workspace, run_forward_migrations, MigrationOutcome, MigrationRegistry, SchemaMigration,
+    BACKUPS_DIR,
+};
 pub use baselines::{delete_baseline, list_baselines, read_baseline, save_baseline, BASELINES_DIR};
+pub use batch::{AtomicBatchWriter, BatchOp};
 pub use clock::SystemClock;
 pub use data::load_data_file;
 pub use drafts::RecorderDraft;
@@ -53,12 +73,16 @@ pub use history::{
     RunTestRow, SqliteHistoryStore, SuiteRecorder, DEFAULT_KEEP_RUNS,
 };
 pub use ids::{new_run_id, new_test_id, new_workspace_id};
+pub use lock::{WorkspaceWriteLock, DEFAULT_LOCK_TTL, WORKSPACE_LOCK_FILE};
 pub use manifest::{create_layout, read_manifest, ManifestLoad, LAYOUT_DIRS, MANIFEST_FILE};
-pub use path::{WorkspacePath, WorkspaceRoot};
-pub use recent::{RecentEntry, RecentWorkspaces};
+pub use path::{normalize_workspace_rel_path, WorkspacePath, WorkspaceRoot};
+pub use recent::{RecentEntry, RecentWorkspaces, MAX_RECENT_WORKSPACES};
 pub use registry::{hash_bytes, FileRegistry};
 pub use reports::{export_report, render_report, ReportFormat};
-pub use secrets::{ChainSecretStore, EnvSecretStore, KeyringSecretStore, MemorySecretStore};
+pub use secrets::{
+    auth_secret_key, ChainSecretStore, EnvSecretStore, KeyringSecretStore, MemorySecretStore,
+    KEYRING_INLINE_LIMIT,
+};
 pub use session::{
     Deps, HistoryStatus, OpenWorkspace, ProfileSave, ReadOnly, RunSnapshot, TestView, WorkspaceInfo,
 };

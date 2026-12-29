@@ -8,6 +8,7 @@ import type { ApiSendEventDto } from './generated/ApiSendEventDto';
 import type { ApiSendRequestDto } from './generated/ApiSendRequestDto';
 import type { FileFilterDto } from './generated/FileFilterDto';
 import type { ModulesStateDto } from './generated/ModulesStateDto';
+import type { WindowInfoDto } from './generated/WindowInfoDto';
 import type { EditCommand } from './generated/EditCommand';
 import type { EditResultDto } from './generated/EditResultDto';
 import type { ErrorCode } from './generated/ErrorCode';
@@ -108,6 +109,7 @@ export type {
   ApiSendRequestDto,
   FileFilterDto,
   ModulesStateDto,
+  WindowInfoDto,
   BrowserDetectionDto,
   DetectedBrowserDto,
   ProfileDto,
@@ -376,3 +378,16 @@ export const hostClipboardWrite = (text: string) =>
   call<void>('host_clipboard_write', { text });
 export const hostRevealInFolder = (relPath: string) =>
   call<void>('host_reveal_in_folder', { relPath });
+
+export const apiSecretListNames = (env: string) =>
+  call<string[]>('api_secret_list_names', { env });
+export const apiSecretSet = (env: string, name: string, value: string) =>
+  call<void>('api_secret_set', { env, name, value });
+export const apiSecretDelete = (env: string, name: string) =>
+  call<void>('api_secret_delete', { env, name });
+export const apiSecretHas = (env: string, name: string) =>
+  call<boolean>('api_secret_has', { env, name });
+export const workspaceOpenNewWindow = (path?: string | null) =>
+  call<WindowInfoDto>('workspace_open_new_window', { path: path ?? null });
+export const workspaceListWindows = () =>
+  call<WindowInfoDto[]>('workspace_list_windows');

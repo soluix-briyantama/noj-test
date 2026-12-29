@@ -2218,7 +2218,10 @@ dependencies = [
 name = "noj-core"
 version = "0.1.5"
 dependencies = [
+ "base64 0.23.1",
  "png",
+ "regex",
+ "ring",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

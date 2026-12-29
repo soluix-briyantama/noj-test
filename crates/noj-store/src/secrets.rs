@@ -6,8 +6,129 @@ use noj_core::{secret_entry_key, Secret, SecretError, SecretStore, WorkspaceId};
 
 const KEYRING_SERVICE: &str = "noj-test";
 pub const ENV_SECRET_PREFIX: &str = "NOJ_TEST_SECRET_";
+/// Max UTF-8 byte length stored inline in a single OS keyring entry (Windows Credential Manager limit guard).
+pub const KEYRING_INLINE_LIMIT: usize = 2560;
+const CHUNK_MANIFEST_PREFIX: &str = "__noj_chunked__:";
+
+/// Canonical keyring entry key for per-request authentication secrets.
+pub fn auth_secret_key(workspace_id: &WorkspaceId, request_id: &str, field: &str) -> String {
+    format!("noj-test/{workspace_id}/auth/{request_id}/{field}")
+}
+
+trait RawKeyValueBackend {
+    fn get_raw(&self, key: &str) -> Result<Option<String>, SecretError>;
+    fn set_raw(&self, key: &str, value: &str) -> Result<(), SecretError>;
+    fn delete_raw(&self, key: &str) -> Result<(), SecretError>;
+}
+
+struct OsKeyringBackend;
+
+impl RawKeyValueBackend for OsKeyringBackend {
+    fn get_raw(&self, key: &str) -> Result<Option<String>, SecretError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, key).map_err(map_keyring_err)?;
+        match entry.get_password() {
+            Ok(pw) => Ok(Some(pw)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(map_keyring_err(e)),
+        }
+    }
+
+    fn set_raw(&self, key: &str, value: &str) -> Result<(), SecretError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, key).map_err(map_keyring_err)?;
+        entry.set_password(value).map_err(map_keyring_err)
+    }
+
+    fn delete_raw(&self, key: &str) -> Result<(), SecretError> {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, key).map_err(map_keyring_err)?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(map_keyring_err(e)),
+        }
+    }
+}
+
+fn split_utf8_chunks(s: &str, max_bytes: usize) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < s.len() {
+        let mut end = (start + max_bytes).min(s.len());
+        while end > start && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        chunks.push(&s[start..end]);
+        start = end;
+    }
+    chunks
+}
+
+fn parse_chunk_count(raw: &str) -> Option<usize> {
+    raw.strip_prefix(CHUNK_MANIFEST_PREFIX)
+        .and_then(|n| n.parse::<usize>().ok())
+}
+
+fn chunk_key(base_key: &str, idx: usize) -> String {
+    format!("{base_key}#chunk{idx}")
+}
+
+fn chunked_get<B: RawKeyValueBackend>(
+    backend: &B,
+    key: &str,
+) -> Result<Option<Secret>, SecretError> {
+    let Some(raw) = backend.get_raw(key)? else {
+        return Ok(None);
+    };
+    if let Some(count) = parse_chunk_count(&raw) {
+        let mut assembled = String::new();
+        for idx in 0..count {
+            let ck = chunk_key(key, idx);
+            let Some(part) = backend.get_raw(&ck)? else {
+                return Err(SecretError::Io(format!("missing secret chunk {ck}")));
+            };
+            assembled.push_str(&part);
+        }
+        Ok(Some(Secret::new(assembled)?))
+    } else {
+        Ok(Some(Secret::new(raw)?))
+    }
+}
+
+fn chunked_delete<B: RawKeyValueBackend>(backend: &B, key: &str) -> Result<(), SecretError> {
+    if let Some(raw) = backend.get_raw(key)? {
+        if let Some(count) = parse_chunk_count(&raw) {
+            for idx in 0..count {
+                backend.delete_raw(&chunk_key(key, idx))?;
+            }
+        }
+    }
+    backend.delete_raw(key)
+}
+
+fn chunked_set<B: RawKeyValueBackend>(
+    backend: &B,
+    key: &str,
+    value: &Secret,
+) -> Result<(), SecretError> {
+    // Clean up any previous chunk entries if overwriting a chunked secret.
+    if let Some(existing) = backend.get_raw(key)? {
+        if let Some(old_count) = parse_chunk_count(&existing) {
+            for idx in 0..old_count {
+                backend.delete_raw(&chunk_key(key, idx))?;
+            }
+        }
+    }
+    let raw = value.expose();
+    if raw.len() <= KEYRING_INLINE_LIMIT {
+        return backend.set_raw(key, raw);
+    }
+    let chunks = split_utf8_chunks(raw, KEYRING_INLINE_LIMIT);
+    for (idx, chunk) in chunks.iter().enumerate() {
+        backend.set_raw(&chunk_key(key, idx), chunk)?;
+    }
+    backend.set_raw(key, &format!("{CHUNK_MANIFEST_PREFIX}{}", chunks.len()))
+}
 
 /// OS-backed credential store using `keyring` (Windows Credential Manager / macOS Keychain / Linux Secret Service).
+/// Values larger than `KEYRING_INLINE_LIMIT` bytes are transparently chunked across indexed entries.
 #[derive(Debug, Default)]
 pub struct KeyringSecretStore;
 
@@ -16,13 +137,16 @@ impl KeyringSecretStore {
         Self
     }
 
-    fn entry(
-        workspace_id: &WorkspaceId,
-        env: &str,
-        name: &str,
-    ) -> Result<keyring::Entry, SecretError> {
-        let key = secret_entry_key(workspace_id, env, name);
-        keyring::Entry::new(KEYRING_SERVICE, &key).map_err(map_keyring_err)
+    pub fn get_by_key(&self, key: &str) -> Result<Option<Secret>, SecretError> {
+        chunked_get(&OsKeyringBackend, key)
+    }
+
+    pub fn set_by_key(&self, key: &str, value: &Secret) -> Result<(), SecretError> {
+        chunked_set(&OsKeyringBackend, key, value)
+    }
+
+    pub fn delete_by_key(&self, key: &str) -> Result<(), SecretError> {
+        chunked_delete(&OsKeyringBackend, key)
     }
 }
 
@@ -41,12 +165,8 @@ impl SecretStore for KeyringSecretStore {
         env: &str,
         name: &str,
     ) -> Result<Option<Secret>, SecretError> {
-        let entry = Self::entry(workspace_id, env, name)?;
-        match entry.get_password() {
-            Ok(pw) => Ok(Some(Secret::new(pw)?)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(map_keyring_err(e)),
-        }
+        let key = secret_entry_key(workspace_id, env, name);
+        self.get_by_key(&key)
     }
 
     fn set(
@@ -56,16 +176,13 @@ impl SecretStore for KeyringSecretStore {
         name: &str,
         value: &Secret,
     ) -> Result<(), SecretError> {
-        let entry = Self::entry(workspace_id, env, name)?;
-        entry.set_password(value.expose()).map_err(map_keyring_err)
+        let key = secret_entry_key(workspace_id, env, name);
+        self.set_by_key(&key, value)
     }
 
     fn delete(&self, workspace_id: &WorkspaceId, env: &str, name: &str) -> Result<(), SecretError> {
-        let entry = Self::entry(workspace_id, env, name)?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(map_keyring_err(e)),
-        }
+        let key = secret_entry_key(workspace_id, env, name);
+        self.delete_by_key(&key)
     }
 }
 
@@ -338,5 +455,76 @@ mod tests {
                 .expose(),
             "MemSecret2"
         );
+    }
+
+    #[derive(Default)]
+    struct MapBackend {
+        map: Mutex<BTreeMap<String, String>>,
+    }
+
+    impl RawKeyValueBackend for MapBackend {
+        fn get_raw(&self, key: &str) -> Result<Option<String>, SecretError> {
+            Ok(self.map.lock().unwrap().get(key).cloned())
+        }
+        fn set_raw(&self, key: &str, value: &str) -> Result<(), SecretError> {
+            self.map
+                .lock()
+                .unwrap()
+                .insert(key.to_owned(), value.to_owned());
+            Ok(())
+        }
+        fn delete_raw(&self, key: &str) -> Result<(), SecretError> {
+            self.map.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn auth_secret_key_format() {
+        let w = ws();
+        let k = auth_secret_key(&w, "req_42", "bearer_token");
+        assert_eq!(k, format!("noj-test/{w}/auth/req_42/bearer_token"));
+    }
+
+    #[test]
+    fn chunked_secret_round_trip_overwrite_and_delete() {
+        let backend = MapBackend::default();
+        let key = auth_secret_key(&ws(), "req_1", "private_key");
+
+        // Large secret > KEYRING_INLINE_LIMIT with a 2-byte UTF-8 char straddling the 2560B boundary.
+        let large = format!(
+            "{}é{}",
+            "a".repeat(KEYRING_INLINE_LIMIT - 1),
+            "b".repeat(KEYRING_INLINE_LIMIT)
+        );
+        let secret = Secret::new(large.clone()).unwrap();
+        chunked_set(&backend, &key, &secret).unwrap();
+
+        let map = backend.map.lock().unwrap();
+        assert_eq!(map.get(&key).map(String::as_str), Some("__noj_chunked__:3"));
+        assert!(map.values().all(|v| v.len() <= KEYRING_INLINE_LIMIT));
+        drop(map);
+
+        let loaded = chunked_get(&backend, &key).unwrap().unwrap();
+        assert_eq!(loaded.expose(), large);
+
+        // Overwrite with small secret cleans up old chunks.
+        let small = Secret::new("short-secret-123".into()).unwrap();
+        chunked_set(&backend, &key, &small).unwrap();
+        {
+            let map = backend.map.lock().unwrap();
+            assert_eq!(map.len(), 1);
+            assert_eq!(map.get(&key).map(String::as_str), Some("short-secret-123"));
+        }
+        assert_eq!(
+            chunked_get(&backend, &key).unwrap().unwrap().expose(),
+            "short-secret-123"
+        );
+
+        // Re-write large and delete -> removes manifest and all chunks.
+        chunked_set(&backend, &key, &secret).unwrap();
+        chunked_delete(&backend, &key).unwrap();
+        assert!(backend.map.lock().unwrap().is_empty());
+        assert!(chunked_get(&backend, &key).unwrap().is_none());
     }
 }

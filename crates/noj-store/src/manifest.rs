@@ -12,7 +12,15 @@ use crate::state_dir::ensure_state_dir;
 use crate::yaml::{from_yaml, to_yaml};
 
 pub const MANIFEST_FILE: &str = "noj-test.workspace.yml";
-pub const LAYOUT_DIRS: [&str; 5] = ["tests", "elements", "suites", "environments", "data"];
+pub const LAYOUT_DIRS: [&str; 7] = [
+    "tests",
+    "elements",
+    "suites",
+    "environments",
+    "data",
+    "collections",
+    "catalog",
+];
 
 #[derive(Debug)]
 pub enum ManifestLoad {
@@ -94,5 +102,17 @@ pub fn create_layout(
             })
         }
         Err(e) => Err(StoreError::io(path, e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_dirs_includes_collections_and_catalog() {
+        assert!(LAYOUT_DIRS.contains(&"collections"));
+        assert!(LAYOUT_DIRS.contains(&"catalog"));
+        assert_eq!(LAYOUT_DIRS.len(), 7);
     }
 }

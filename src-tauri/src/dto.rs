@@ -1078,6 +1078,8 @@ impl From<EnvironmentDto> for noj_core::EnvironmentFile {
                 max_logins: r.max_logins,
                 window_seconds: r.window_seconds,
             }),
+            protected: false,
+            description: None,
             extra: Default::default(),
         }
     }
@@ -1384,4 +1386,13 @@ pub enum ApiSendEventDto {
     Failed {
         message: String,
     },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WindowInfoDto {
+    pub label: String,
+    pub title: String,
+    pub url: String,
 }

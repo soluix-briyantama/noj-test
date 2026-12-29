@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Main window: core defaults plus the workspace commands. No shell, fs or dialog plugin permission; the folder dialog is opened from Rust.",
-  "windows": ["main"],
+  "windows": ["main", "ws-*"],
   "permissions": [
     "core:default",
     "core:window:allow-destroy",
@@ -81,6 +81,12 @@
     "allow-host-pick-file",
     "allow-host-save-file",
     "allow-host-clipboard-write",
-    "allow-host-reveal-in-folder"
+    "allow-host-reveal-in-folder",
+    "allow-api-secret-list-names",
+    "allow-api-secret-set",
+    "allow-api-secret-delete",
+    "allow-api-secret-has",
+    "allow-workspace-open-new-window",
+    "allow-workspace-list-windows"
   ]
 }

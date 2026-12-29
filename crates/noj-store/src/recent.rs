@@ -11,8 +11,8 @@ use crate::error::StoreError;
 use crate::manifest::MANIFEST_FILE;
 const FILE_NAME: &str = "recent-workspaces.json";
 const SCHEMA: u32 = 1;
-// ponytail: cap 10 is a proposal, make it a setting if users ask
-const CAP: usize = 10;
+pub const MAX_RECENT_WORKSPACES: usize = 20;
+const CAP: usize = MAX_RECENT_WORKSPACES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,14 +146,29 @@ mod tests {
     fn cap_and_order() {
         let t = tempfile::tempdir().unwrap();
         let (r, _) = setup(t.path());
-        let paths: Vec<_> = (0..11).map(|i| ws(t.path(), i)).collect();
+        let paths: Vec<_> = (0..(CAP + 1)).map(|i| ws(t.path(), i)).collect();
         for p in &paths {
             r.record(p, "n").unwrap();
         }
         let l = r.list().unwrap();
-        assert_eq!(l.len(), 10);
-        assert_eq!(l[0].path, paths[10]);
-        assert_eq!(l[9].path, paths[1]);
+        assert_eq!(l.len(), CAP);
+        assert_eq!(l[0].path, paths[CAP]);
+        assert_eq!(l[CAP - 1].path, paths[1]);
+    }
+
+    #[test]
+    fn persists_at_least_ten_recent_workspaces_round_trip() {
+        let t = tempfile::tempdir().unwrap();
+        let (r, clock) = setup(t.path());
+        let paths: Vec<_> = (0..15).map(|i| ws(t.path(), i)).collect();
+        for (i, p) in paths.iter().enumerate() {
+            r.record(p, &format!("ws-{i}")).unwrap();
+        }
+        let reloaded = RecentWorkspaces::new(Arc::new(StdFileSystem), clock, &t.path().join("app"));
+        let list = reloaded.list().unwrap();
+        assert_eq!(list.len(), 15);
+        assert_eq!(list[0].path, paths[14]);
+        assert_eq!(list[14].path, paths[0]);
     }
 
     #[test]
