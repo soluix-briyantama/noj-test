@@ -90,6 +90,13 @@
     "allow-workspace-list-windows",
     "allow-api-response-read-page",
     "allow-api-response-save-to-file",
-    "allow-api-implicit-headers-preview"
+    "allow-api-implicit-headers-preview",
+    "allow-window-set-zoom",
+    "allow-api-collection-list",
+    "allow-api-history-search",
+    "allow-api-history-pin",
+    "allow-api-history-delete",
+    "allow-api-history-clear",
+    "allow-api-env-effective-vars"
   ]
 }

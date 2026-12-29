@@ -86,4 +86,11 @@ pub const COMMANDS: &[&str] = &[
     "api_response_read_page",
     "api_response_save_to_file",
     "api_implicit_headers_preview",
+    "window_set_zoom",
+    "api_collection_list",
+    "api_history_search",
+    "api_history_pin",
+    "api_history_delete",
+    "api_history_clear",
+    "api_env_effective_vars",
 ];

@@ -1419,3 +1419,99 @@ pub struct ImplicitHeaderDto {
     pub action: String,
     pub overridden_by_user: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ApiRequestMetaDto {
+    pub id: String,
+    pub name: String,
+    pub method: String,
+    pub url: String,
+    pub rel_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ApiFolderIndexDto {
+    pub id: String,
+    pub name: String,
+    pub rel_path: String,
+    pub order: Vec<String>,
+    pub folders: Vec<ApiFolderIndexDto>,
+    pub requests: Vec<ApiRequestMetaDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ApiCollectionIndexDto {
+    pub id: String,
+    pub name: String,
+    pub rel_path: String,
+    pub order: Vec<String>,
+    pub folders: Vec<ApiFolderIndexDto>,
+    pub requests: Vec<ApiRequestMetaDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ApiWorkspaceIndexDto {
+    pub collections: Vec<ApiCollectionIndexDto>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HistorySearchDto {
+    #[serde(default)]
+    #[ts(optional)]
+    pub text: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub method: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub status_min: Option<u16>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub status_max: Option<u16>,
+    #[serde(default)]
+    pub pinned_only: bool,
+    #[serde(default)]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HistoryEntryDto {
+    pub id: String,
+    pub method: String,
+    pub url: String,
+    pub status: Option<u16>,
+    pub duration_ms: u64,
+    pub request_headers_json: String,
+    pub raw_request_masked: String,
+    pub response_headers_json: String,
+    pub response_body_masked: Option<String>,
+    pub response_size_bytes: u64,
+    pub pinned: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EffectiveVarDto {
+    pub name: String,
+    pub value_masked: String,
+    pub origin: String,
+    pub is_secret: bool,
+}

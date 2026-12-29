@@ -1,7 +1,9 @@
 //! Workspace files and SQLite persistence.
 
 pub mod api_db;
+pub mod api_drafts;
 pub mod api_env_store;
+pub mod api_history;
 pub mod api_workspace;
 pub mod app_settings;
 pub mod archive;
@@ -38,7 +40,13 @@ pub mod yaml;
 pub use api_db::{
     open_workspace_db, reset_workspace_db, with_wal_retry, workspace_db_path, WORKSPACE_DB_FILE,
 };
+pub use api_drafts::{ApiDraftRecord, ApiDraftStore};
 pub use api_env_store::{save_environment_initial_only, ApiEnvCurrentStore};
+pub use api_history::{
+    escape_fts5_query, ApiHistoryEntry, ApiHistoryStore, HistoryPrunePolicy, HistoryPruneReport,
+    HistorySearchQuery, DEFAULT_HISTORY_MAX_AGE_DAYS, DEFAULT_HISTORY_MAX_BYTES,
+    DEFAULT_HISTORY_MAX_ENTRIES,
+};
 pub use api_workspace::{
     serialize_api_yaml_checked, ApiCollectionIndex, ApiFolderIndex, ApiRequestMeta,
     ApiWorkspaceIndex, ApiWorkspaceRepo, COLLECTIONS_DIR, COLLECTION_FILE, FOLDER_FILE,

@@ -1,5 +1,9 @@
 //! Composable API send pipeline driven through `noj_http::port::HttpEngine` (E18-S01-T03).
 
+pub mod collections;
+pub mod environments;
+pub mod history;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;

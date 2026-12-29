@@ -7,21 +7,29 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use noj_core::api::vars::{ApiVarScope, VarOrigin};
 use noj_core::api::{
     resolve_implicit_headers, EngineRequest, HttpVersionPref, ImplicitHeaderAction,
 };
 use noj_core::{
     validate_environment_name, validate_secret_name, ActiveModules, ErrorCode, Secret, WorkspaceId,
 };
+use noj_engine::api::environments::compute_effective_variables;
 use noj_engine::api::{ApiSendEvent, ApiSendPipeline};
+use noj_store::{
+    open_workspace_db, ApiCollectionIndex, ApiEnvCurrentStore, ApiFolderIndex, ApiHistoryEntry,
+    ApiHistoryStore, ApiRequestMeta, ApiWorkspaceIndex, ApiWorkspaceRepo, HistorySearchQuery,
+    WorkspaceRoot,
+};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::dto::{
-    ApiSendEventDto, ApiSendRequestDto, FileFilterDto, ImplicitHeaderDto, IpcError,
-    ModulesStateDto, SpoolPageDto, WindowInfoDto,
+    ApiCollectionIndexDto, ApiFolderIndexDto, ApiRequestMetaDto, ApiSendEventDto,
+    ApiSendRequestDto, ApiWorkspaceIndexDto, EffectiveVarDto, FileFilterDto, HistoryEntryDto,
+    HistorySearchDto, ImplicitHeaderDto, IpcError, ModulesStateDto, SpoolPageDto, WindowInfoDto,
 };
 use crate::state::AppState;
 
@@ -694,6 +702,256 @@ pub async fn api_implicit_headers_preview(
     ))
 }
 
+fn clamp_zoom_factor(factor: f64) -> f64 {
+    if !factor.is_finite() {
+        1.0
+    } else {
+        factor.clamp(0.5, 2.0)
+    }
+}
+
+#[tauri::command]
+pub async fn window_set_zoom(window: WebviewWindow, factor: f64) -> Result<f64, IpcError> {
+    let clamped = clamp_zoom_factor(factor);
+    window
+        .set_zoom(clamped)
+        .map_err(|e| IpcError::new(ErrorCode::Io, e.to_string()))?;
+    Ok(clamped)
+}
+
+fn current_workspace_root(
+    current: &Mutex<Option<noj_store::OpenWorkspace>>,
+) -> Result<WorkspaceRoot, IpcError> {
+    let guard = lock(current)?;
+    let ws = guard
+        .as_ref()
+        .ok_or_else(|| IpcError::new(ErrorCode::NoOpenWorkspace, "no workspace is open"))?;
+    Ok(ws.workspace_root().clone())
+}
+
+fn map_request_meta(r: ApiRequestMeta) -> ApiRequestMetaDto {
+    ApiRequestMetaDto {
+        id: r.id,
+        name: r.name,
+        method: r.method,
+        url: r.url,
+        rel_path: r.rel_path,
+    }
+}
+
+fn map_folder_index(f: ApiFolderIndex) -> ApiFolderIndexDto {
+    ApiFolderIndexDto {
+        id: f.id,
+        name: f.name,
+        rel_path: f.rel_path,
+        order: f.order,
+        folders: f.folders.into_iter().map(map_folder_index).collect(),
+        requests: f.requests.into_iter().map(map_request_meta).collect(),
+    }
+}
+
+fn map_collection_index(c: ApiCollectionIndex) -> ApiCollectionIndexDto {
+    ApiCollectionIndexDto {
+        id: c.id,
+        name: c.name,
+        rel_path: c.rel_path,
+        order: c.order,
+        folders: c.folders.into_iter().map(map_folder_index).collect(),
+        requests: c.requests.into_iter().map(map_request_meta).collect(),
+    }
+}
+
+fn map_workspace_index(idx: ApiWorkspaceIndex) -> ApiWorkspaceIndexDto {
+    ApiWorkspaceIndexDto {
+        collections: idx
+            .collections
+            .into_iter()
+            .map(map_collection_index)
+            .collect(),
+    }
+}
+
+fn map_history_entry(e: ApiHistoryEntry) -> HistoryEntryDto {
+    HistoryEntryDto {
+        id: e.id,
+        method: e.method,
+        url: e.url,
+        status: e.status,
+        duration_ms: e.duration_ms,
+        request_headers_json: e.request_headers_json,
+        raw_request_masked: e.raw_request_masked,
+        response_headers_json: e.response_headers_json,
+        response_body_masked: e.response_body_masked,
+        response_size_bytes: e.response_size_bytes,
+        pinned: e.pinned,
+        created_at: e.created_at,
+    }
+}
+
+fn format_var_origin(origin: VarOrigin) -> String {
+    match origin {
+        VarOrigin::Local => "local".to_owned(),
+        VarOrigin::Environment => "environment".to_owned(),
+        VarOrigin::Folder(name) => format!("folder:{name}"),
+        VarOrigin::Collection => "collection".to_owned(),
+        VarOrigin::Global => "global".to_owned(),
+        VarOrigin::Dynamic => "dynamic".to_owned(),
+    }
+}
+
+#[tauri::command]
+pub async fn api_collection_list(
+    state: State<'_, AppState>,
+) -> Result<ApiWorkspaceIndexDto, IpcError> {
+    let root = current_workspace_root(&state.current)?;
+    blocking(move || {
+        let index = ApiWorkspaceRepo::build_lazy_index(&root)?;
+        Ok(map_workspace_index(index))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_history_search(
+    state: State<'_, AppState>,
+    query: HistorySearchDto,
+) -> Result<Vec<HistoryEntryDto>, IpcError> {
+    let root = current_workspace_root(&state.current)?;
+    blocking(move || {
+        let conn = open_workspace_db(&root)?;
+        let q = HistorySearchQuery {
+            text: query.text,
+            method: query.method,
+            status_min: query.status_min,
+            status_max: query.status_max,
+            pinned_only: query.pinned_only,
+            limit: query.limit.map_or(50, |l| l as usize),
+            offset: query.offset.map_or(0, |o| o as usize),
+        };
+        let entries = ApiHistoryStore::search(&conn, &q)?;
+        Ok(entries.into_iter().map(map_history_entry).collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_history_pin(
+    state: State<'_, AppState>,
+    id: String,
+    pinned: bool,
+) -> Result<(), IpcError> {
+    let root = current_workspace_root(&state.current)?;
+    blocking(move || {
+        let conn = open_workspace_db(&root)?;
+        ApiHistoryStore::set_pinned(&conn, &id, pinned)?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_history_delete(state: State<'_, AppState>, id: String) -> Result<(), IpcError> {
+    let root = current_workspace_root(&state.current)?;
+    blocking(move || {
+        let mut conn = open_workspace_db(&root)?;
+        ApiHistoryStore::delete(&mut conn, &id)?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_history_clear(
+    state: State<'_, AppState>,
+    include_pinned: bool,
+) -> Result<u32, IpcError> {
+    let root = current_workspace_root(&state.current)?;
+    blocking(move || {
+        let mut conn = open_workspace_db(&root)?;
+        let deleted = if include_pinned {
+            ApiHistoryStore::clear_all(&mut conn)?
+        } else {
+            ApiHistoryStore::clear_unpinned(&mut conn)?
+        };
+        Ok(u32::try_from(deleted).unwrap_or(u32::MAX))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_env_effective_vars(
+    state: State<'_, AppState>,
+    env_name: Option<String>,
+    collection_vars: BTreeMap<String, String>,
+    folder_vars: Vec<BTreeMap<String, String>>,
+) -> Result<Vec<EffectiveVarDto>, IpcError> {
+    if let Some(name) = &env_name {
+        validate_environment_name(name)
+            .map_err(|msg| IpcError::new(ErrorCode::InvalidArgument, msg))?;
+    }
+    let current = Arc::clone(&state.current);
+    blocking(move || {
+        let (root, global_vars, env_file) = {
+            let guard = lock(&current)?;
+            let ws = guard
+                .as_ref()
+                .ok_or_else(|| IpcError::new(ErrorCode::NoOpenWorkspace, "no workspace is open"))?;
+            let root = ws.workspace_root().clone();
+            let global = ws
+                .workspace()
+                .map(|w| w.variables.clone())
+                .unwrap_or_default();
+            let env_file = match &env_name {
+                Some(name) => match ws.read_environment(name) {
+                    Ok(ef) => Some(ef),
+                    Err(noj_store::StoreError::Io { source, .. })
+                        if source.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        None
+                    }
+                    Err(e) => return Err(e.into()),
+                },
+                None => None,
+            };
+            (root, global, env_file)
+        };
+
+        let mut scope = ApiVarScope {
+            global: global_vars,
+            collection: collection_vars,
+            folders: folder_vars
+                .into_iter()
+                .enumerate()
+                .map(|(i, vars)| (format!("folder_{}", i + 1), vars))
+                .collect(),
+            ..Default::default()
+        };
+
+        if let Some(name) = &env_name {
+            let conn = open_workspace_db(&root)?;
+            scope.env_current = ApiEnvCurrentStore::get_all(&conn, name)?;
+        }
+        if let Some(ef) = env_file {
+            scope.env_initial = ef.variables;
+            for secret_name in ef.secrets {
+                scope.env_secrets.insert(secret_name, String::new());
+            }
+        }
+
+        let entries = compute_effective_variables(&scope);
+        Ok(entries
+            .into_iter()
+            .map(|e| EffectiveVarDto {
+                name: e.name,
+                value_masked: e.value_masked,
+                origin: format_var_origin(e.origin),
+                is_secret: e.is_secret,
+            })
+            .collect())
+    })
+    .await
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -752,5 +1010,13 @@ mod tests {
 
         let cl = headers.iter().find(|h| h.name == "Content-Length").unwrap();
         assert_eq!(cl.value, "42");
+    }
+
+    #[test]
+    fn clamp_zoom_factor_bounds_and_sanitizes_non_finite() {
+        assert!((clamp_zoom_factor(0.1) - 0.5).abs() < f64::EPSILON);
+        assert!((clamp_zoom_factor(3.5) - 2.0).abs() < f64::EPSILON);
+        assert!((clamp_zoom_factor(1.25) - 1.25).abs() < f64::EPSILON);
+        assert!((clamp_zoom_factor(f64::NAN) - 1.0).abs() < f64::EPSILON);
     }
 }

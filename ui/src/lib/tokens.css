@@ -146,6 +146,10 @@
   --accent-on:     var(--gray-0);
   --accent-fg:     var(--indigo-300);   /* accent as text or icon */
   --focus:         var(--indigo-300);
+  --focus-ring-width:  2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-color:  var(--focus);
+  --focus-ring: 0 0 0 var(--focus-ring-offset) var(--bg), 0 0 0 calc(var(--focus-ring-offset) + var(--focus-ring-width)) var(--focus-ring-color);
 
   --success: var(--green-400);
   --warn:    var(--amber-400);
@@ -209,6 +213,7 @@
 
   --accent-fg: var(--indigo-650);
   --focus:     var(--indigo-600);
+  --focus-ring-color: var(--focus);
 
   --success: var(--green-700);
   --warn:    var(--amber-700);

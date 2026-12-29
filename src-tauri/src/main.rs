@@ -132,6 +132,13 @@ fn main() {
             api_commands::api_response_read_page,
             api_commands::api_response_save_to_file,
             api_commands::api_implicit_headers_preview,
+            api_commands::window_set_zoom,
+            api_commands::api_collection_list,
+            api_commands::api_history_search,
+            api_commands::api_history_pin,
+            api_commands::api_history_delete,
+            api_commands::api_history_clear,
+            api_commands::api_env_effective_vars,
         ])
         .build(tauri::generate_context!());
     match result {
