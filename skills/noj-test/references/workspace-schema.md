@@ -11,7 +11,7 @@ All YAML files use `schemaVersion: 1` and camelCase keys. Unknown keys are prese
   elements/                # Shared element repositories: elements/<file>.yml (referenced as <file>.<name>)
   suites/                  # Suite definitions: suites/<name>.yml
   environments/            # Environment overrides: environments/<name>.yml
-  collections/             # API collections, folders (_folder.yml), and requests (collections/<col>/.../<req>.yml)
+  collections/             # API collections, folders (_folder.yml), requests (*.req.yml), and _signatures/<slug>.sig.yml
   catalog/                 # API catalog / OpenAPI definitions
   data/                    # Optional CSV, JSON, or Excel .xlsx data-driven files (select sheet via file.xlsx#SheetName)
   baselines/               # Visual diff baseline PNGs for screenshotMatches assertions
@@ -236,3 +236,45 @@ Profile names: 1..64 chars of letters, digits, space, `.`, `-`, `_`.
   - Debug port exposure: `--remote-debugging-port`, `--remote-debugging-address`, `--remote-debugging-pipe`, `--remote-allow-origins`
   - Managed by profile fields: `--user-data-dir`, `--headless`, `--proxy-server`
 - **Risky (validation warning)**: `--disable-web-security`, `--load-extension`, `--disable-extensions-except`, `--no-sandbox`, `--ignore-certificate-errors`, `--allow-running-insecure-content`, `--disable-site-isolation-trials`
+
+## API Signature Profiles & Lossless JSON Bodies
+
+### `collections/_signatures/<slug>.sig.yml` (`SignatureProfileFile`)
+
+Reusable signature profiles use `schemaVersion: 1` and **only** `SecretRef` (`{ name, scope? }`) for HMAC keys or RSA private keys — never plaintext secrets or PEM material (rejected on save).
+
+```yaml
+schemaVersion: 1
+id: bi-snap-symmetric
+name: BI SNAP Symmetric Transactional
+spec:
+  algorithm:
+    type: hmac # hmac | rsaPkcs1v15 | custom
+    hash: sha512 # md5 | sha1 | sha256 | sha384 | sha512 (rsaPkcs1v15: sha256 | sha384 | sha512)
+    secret_ref: { name: client_secret } # rsaPkcs1v15 uses private_key_ref
+    key_encoding: plainText # plainText | base64Decoded
+  components:
+    - label: method
+      source: { type: method }
+    - label: bodyHash
+      source: { type: bodyJsonMinified }
+      transforms: [{ type: hash, algo: sha256 }, { type: hexEncode, uppercase: false }]
+  separator: ":"
+  trailingNewline: none # none | lf | crLf
+  outputEncoding: base64 # hexLower | hexUpper | base64 | base64Url
+  placements:
+    - { type: header, name: X-SIGNATURE } # header | queryParam | bodyJsonField (path: CstPath)
+```
+
+### `signature` Attachment (`_collection.yml`, `_folder.yml`, `*.req.yml`)
+
+Optional `signature` field controls inheritance (omitted = `inherit`):
+
+- `{ type: inherit }` — inherit from parent folder/collection
+- `{ type: disabled }` — skip signing for this scope
+- `{ type: profile, profile_id: <id> }` — reference a saved profile in `collections/_signatures/`
+- `{ type: inline, ... }` — inline `SignatureProfileSpec` fields
+
+### Lossless JSON Body Placeholders
+
+JSON request bodies parsed by the lossless CST / Vertical Field Editor allow unquoted `{{var}}` and dynamic `{{$dynamic}}` (`{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$isoOffsetTimestamp}}`, `{{$uuid}}`, `{{$nonce}}`) tokens in value position while preserving original whitespace, CRLF/LF line endings, duplicate keys, and exact numeric lexemes (`1.00`, `9007199254740993`).
