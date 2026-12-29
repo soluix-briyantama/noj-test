@@ -91,6 +91,7 @@ fn healing_proposals_unstable_elements_and_promotion_round_trip() {
             primary_locator: None,
             element_key: Some("login.email".into()),
             heal_candidates: Vec::new(),
+            skip_reason: None,
         },
     });
     rec.on_event(RunEvent::StepFinished {
@@ -114,6 +115,7 @@ fn healing_proposals_unstable_elements_and_promotion_round_trip() {
             primary_locator: Some(primary.clone()),
             element_key: Some("login.submit".into()),
             heal_candidates: Vec::new(),
+            skip_reason: None,
         },
     });
     rec.on_event(RunEvent::Finished {

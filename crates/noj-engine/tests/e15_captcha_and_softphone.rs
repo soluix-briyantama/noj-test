@@ -86,6 +86,8 @@ fn pause_test(prompt: Option<&str>) -> Test {
         value: prompt.map(str::to_owned),
         options: None,
         enabled: true,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     t

@@ -180,6 +180,8 @@ mod tests {
                 value: Some(src.to_string_lossy().into_owned()),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }];
             import_uploads(&root, &mut steps);
@@ -212,6 +214,8 @@ mod tests {
                 value: Some("https://tujupan.vercel.app/admin/login".into()),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }],
         };

@@ -1,6 +1,7 @@
 //! Domain types and rules; no IO, no async.
 #![forbid(unsafe_code)]
 
+pub mod api;
 pub mod data;
 pub mod edit;
 pub mod element;
@@ -68,7 +69,8 @@ pub use suite::{
     SUITE_SCHEMA_VERSION,
 };
 pub use testcase::{
-    ActionKind, Locator, Param, Step, Target, Test, TestHeader, TestMeta, TEST_SCHEMA_VERSION,
+    ActionKind, Locator, Param, Step, StepWhen, Target, Test, TestHeader, TestMeta,
+    TEST_SCHEMA_VERSION,
 };
 pub use time::format_utc_millis;
 pub use validate::{

@@ -138,6 +138,8 @@ fn pass_test(name: &str) -> Test {
         }),
         value: None,
         options: None,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     t
@@ -159,6 +161,8 @@ fn fail_test(name: &str) -> Test {
         }),
         value: None,
         options: None,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     t

@@ -152,6 +152,7 @@ table.steps.run-steps-table td:last-child {
 .b.heal { color: var(--status-healed-fg); background: var(--status-healed-bg); border-color: color-mix(in srgb, var(--status-healed-fg) 30%, transparent); }
 .b.run  { color: var(--status-running-fg); background: var(--status-running-bg); border-color: color-mix(in srgb, var(--status-running-fg) 30%, transparent); }
 .b.skip { color: var(--status-skipped-fg); background: var(--status-skipped-bg); border-color: color-mix(in srgb, var(--status-skipped-fg) 30%, transparent); }
+.b.ign  { color: var(--status-ignored-fg); background: var(--status-ignored-bg); border-color: color-mix(in srgb, var(--status-ignored-fg) 30%, transparent); }
 .b.err  { color: var(--status-errored-fg); background: var(--status-errored-bg); border-color: color-mix(in srgb, var(--status-errored-fg) 30%, transparent); }
 .b.pause { color: var(--status-paused-fg); background: var(--status-paused-bg); border-color: color-mix(in srgb, var(--status-paused-fg) 30%, transparent); }
 .b.off  { color: var(--muted); background: var(--hover); border-color: var(--border); }
@@ -245,3 +246,29 @@ tr.sel .row-actions { opacity: 1; }
 .ctx-item:hover:not(:disabled),
 .ctx-item:focus-visible { background: var(--hover2); }
 .ctx-item:disabled { color: var(--muted); cursor: not-allowed; }
+
+.flag-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+.flag-check,
+.flag-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.flag-input {
+  height: 26px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  width: 140px;
+}
+.flag-ms { width: 92px; }

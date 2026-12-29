@@ -147,7 +147,7 @@ test('closing with unsaved edits asks first, for the button and the window', asy
 
 test('typed text not yet committed blocks close', async () => {
   show(base);
-  tests.docs = { a: mockDoc({ steps: [{ id: 's1', action: 'type', target: 'x', value: '', options: '', enabled: true }] }) };
+  tests.docs = { a: mockDoc({ steps: [{ id: 's1', action: 'type', target: 'x', value: '', options: '', enabled: true, optional: false }] }) };
   tests.activePath = 'a';
   flushSync();
   const block = vi.mocked(ipc.onWindowCloseRequested).mock.calls[0]![0];

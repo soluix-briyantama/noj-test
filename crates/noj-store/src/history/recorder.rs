@@ -591,16 +591,20 @@ impl Worker {
                     serde_json::to_string(&r.heal_candidates).ok()
                 };
                 tx.execute(
-                    "INSERT INTO step_results (run_test_id,seq,parent_seq,test_path,step_id,action,status,soft,healed,locator_json,error_json,diagnostics_json,element_key,primary_locator_json,heal_candidates_json,started_at,duration_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                    "INSERT INTO step_results (run_test_id,seq,parent_seq,test_path,step_id,action,status,soft,healed,locator_json,error_json,diagnostics_json,element_key,primary_locator_json,heal_candidates_json,skip_reason,started_at,duration_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                     params![
                         p.run_test_id, r.seq, r.parent_seq, r.test_path, r.step_id, lc(&r.action),
                         lc(&r.status), r.soft, healed_flag, json(&r.locator), json(&r.error), p.diagnostics,
-                        r.element_key, json(&r.primary_locator), heal_cands_json,
+                        r.element_key, json(&r.primary_locator), heal_cands_json, r.skip_reason,
                         r.started_at, r.duration_ms
                     ],
                 )?;
                 // Read now: the `locator_health` insert below moves `last_insert_rowid`.
                 let sid = tx.last_insert_rowid();
+                if !matches!(
+                    r.status,
+                    noj_core::run::StepStatus::Skipped | noj_core::run::StepStatus::Ignored
+                ) {
                 if let Some(el_key) = &r.element_key {
                     let passed_inc = i64::from(r.status == noj_core::run::StepStatus::Passed);
                     let healed_inc = i64::from(r.status == noj_core::run::StepStatus::Healed);
@@ -624,6 +628,7 @@ impl Worker {
                            last_failure_at = COALESCE(excluded.last_failure_at, locator_health.last_failure_at)",
                         params![el_key, passed_inc, healed_inc, failed_inc, fail_at],
                     )?;
+                }
                 }
                 if let Some((rel, bytes)) = &p.artifact {
                     tx.execute(

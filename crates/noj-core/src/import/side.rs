@@ -166,6 +166,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: Some(resolve_url(&side.url, cmd.target.trim())),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "click" | "clickAt" => Some(Step {
@@ -175,6 +177,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "doubleClick" | "doubleClickAt" => Some(Step {
@@ -184,6 +188,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "mouseOver" => Some(Step {
@@ -193,6 +199,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "type" => Some(Step {
@@ -202,6 +210,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: Some(cmd.value),
                     options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "sendKeys" => Some(Step {
@@ -216,6 +226,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     ),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "select" => Some(Step {
@@ -231,6 +243,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     ),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "check" => Some(Step {
@@ -240,6 +254,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "uncheck" => Some(Step {
@@ -249,6 +265,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "assertText" | "verifyText" => Some(Step {
@@ -258,6 +276,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: Some(cmd.value),
                     options: opts(&[("check", json!("textEquals"))]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "assertValue" | "verifyValue" => Some(Step {
@@ -267,6 +287,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: Some(cmd.value),
                     options: opts(&[("check", json!("valueEquals"))]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "assertTitle" | "verifyTitle" => Some(Step {
@@ -276,6 +298,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: Some(cmd.target.clone()),
                     options: opts(&[("check", json!("titleEquals"))]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "assertElementPresent" | "verifyElementPresent" => Some(Step {
@@ -285,6 +309,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: None,
                     options: opts(&[("check", json!("exists"))]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "assertElementNotPresent" | "verifyElementNotPresent" => Some(Step {
@@ -294,6 +320,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: None,
                     options: opts(&[("check", json!("notExists"))]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "waitForElementVisible" | "waitForElementPresent" => Some(Step {
@@ -303,6 +331,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: None,
                     options: opts(&[("kind", json!("element"))]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "pause" => Some(Step {
@@ -312,6 +342,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: Some(cmd.target.clone()),
                     options: opts(&[("kind", json!("time"))]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "storeText" | "storeValue" => Some(Step {
@@ -324,6 +356,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                         json!(if c == "storeValue" { "value" } else { "text" }),
                     )]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "selectFrame" => Some(Step {
@@ -333,6 +367,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: Some(cmd.target.clone()),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 "selectWindow" => Some(Step {
@@ -342,6 +378,8 @@ pub fn parse_side_json(src: &str) -> Result<ImportReport, ImportError> {
                     value: Some(cmd.target.clone()),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 }),
                 _ => None,

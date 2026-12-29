@@ -28,16 +28,29 @@ for (const bad of ['connect-src', 'http:', 'https:', 'ws:', 'unsafe-eval']) {
   }
 }
 
-// (c) inner crates must not depend on HTTP/TLS/updater crates.
-const tree = execFileSync('cargo', ['tree', '-e', 'normal', '-p', 'noj-core', '-p', 'noj-store', '-p', 'noj-engine', '-p', 'noj-driver', '-p', 'noj-cli', '--locked'], {
-  encoding: 'utf8',
-  maxBuffer: 1 << 26,
-  cwd: root,
-});
-for (const bad of ['reqwest', 'hyper', 'ureq', 'rustls', 'native-tls', 'tauri-plugin-updater']) {
-  const re = new RegExp(`\\b${bad.replace(/-/g, '-')}\\b`);
-  if (re.test(tree)) {
+// (c) non-HTTP inner crates must not depend on HTTP/TLS/updater crates.
+const innerTree = execFileSync(
+  'cargo',
+  ['tree', '-e', 'normal', '-p', 'noj-core', '-p', 'noj-store', '-p', 'noj-driver', '--locked'],
+  { encoding: 'utf8', maxBuffer: 1 << 26, cwd: root },
+);
+for (const bad of ['reqwest', 'hyper', 'ureq', 'rustls', 'tokio-rustls', 'h2', 'native-tls', 'tauri-plugin-updater']) {
+  const re = new RegExp(`\\b${bad}\\b`);
+  if (re.test(innerTree)) {
     errors.push(`inner-crate dependency graph contains '${bad}'`);
+  }
+}
+
+// (c2) workspace-wide ban on reqwest, ureq, native-tls (pruning tauri-plugin-updater's internal reqwest).
+const wsTree = execFileSync(
+  'cargo',
+  ['tree', '-e', 'normal', '--workspace', '--prune', 'tauri-plugin-updater', '--locked'],
+  { encoding: 'utf8', maxBuffer: 1 << 26, cwd: root },
+);
+for (const bad of ['reqwest', 'ureq', 'native-tls']) {
+  const re = new RegExp(`\\b${bad}\\b`);
+  if (re.test(wsTree)) {
+    errors.push(`workspace dependency graph contains '${bad}'`);
   }
 }
 

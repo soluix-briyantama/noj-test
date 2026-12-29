@@ -81,6 +81,7 @@ fn step(seq: u32, status: StepStatus) -> StepResult {
         primary_locator: None,
         element_key: None,
         heal_candidates: Vec::new(),
+        skip_reason: None,
     }
 }
 
@@ -636,4 +637,66 @@ fn failed_flush_removes_its_screenshots_and_keeps_the_final_status() {
         .map(|d| d.count())
         .unwrap_or(0);
     assert_eq!(left, 0, "orphan screenshot files");
+}
+
+#[test]
+fn ignored_and_skipped_steps_roundtrip_skip_reason_without_skewing_health_or_junit() {
+    let t = tempfile::tempdir().unwrap();
+    let mut ignored = step(1, StepStatus::Ignored);
+    ignored.element_key = Some("cookie.banner".into());
+    ignored.skip_reason = Some("Element not found after 2000ms".into());
+    ignored.error = Some(RunError {
+        code: RunErrorCode::ElementNotFound,
+        message: "Element not found after 2000ms".into(),
+        expected: None,
+        actual: None,
+    });
+    let mut skipped = step(2, StepStatus::Skipped);
+    skipped.element_key = Some("promo.modal".into());
+    skipped.skip_reason = Some("when condition on 'promo.modal' was false after 500ms".into());
+
+    record(
+        t.path(),
+        vec![
+            started(RUN),
+            RunEvent::StepFinished { result: ignored },
+            RunEvent::StepFinished { result: skipped },
+            RunEvent::StepFinished {
+                result: step(3, StepStatus::Passed),
+            },
+            finished(RunStatus::Passed, None),
+        ],
+    );
+
+    let ws = open_again(t.path());
+    let detail = ws.get_run(RUN).unwrap();
+    assert_eq!(detail.run.status, "passed");
+    let steps = &detail.tests[0].steps;
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[0].status, StepStatus::Ignored);
+    assert_eq!(
+        steps[0].skip_reason.as_deref(),
+        Some("Element not found after 2000ms")
+    );
+    assert_eq!(steps[1].status, StepStatus::Skipped);
+    assert_eq!(
+        steps[1].skip_reason.as_deref(),
+        Some("when condition on 'promo.modal' was false after 500ms")
+    );
+
+    let health_rows = q::<i64>(t.path(), "SELECT count(*) FROM locator_health");
+    assert_eq!(
+        health_rows, 0,
+        "skipped/ignored steps must not populate locator_health"
+    );
+
+    let junit = noj_store::reports::junit::render(&detail);
+    assert!(
+        junit.contains("failures=\"0\" errors=\"0\""),
+        "ignored step with error must not fail JUnit: {junit}"
+    );
+    assert!(
+        !junit.contains("<failure"),
+        "ignored step must not emit <failure> in JUnit: {junit}"
+    );
 }

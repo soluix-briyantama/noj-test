@@ -72,7 +72,12 @@ pub fn render(detail: &RunDetail) -> String {
             secs
         );
 
-        let failed_step = t.steps.iter().find(|s| s.error.is_some());
+        let failed_step = t.steps.iter().find(|s| {
+            matches!(
+                s.status,
+                noj_core::run::StepStatus::Failed | noj_core::run::StepStatus::Errored
+            ) && s.error.is_some()
+        });
         if t.row.status != "passed" || failed_step.is_some() {
             out.push_str(">\n");
             let mut body = String::new();

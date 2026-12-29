@@ -5,7 +5,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import StepTable from './StepTable.svelte';
 
 const mk = (n: number): StepDto[] =>
-  Array.from({ length: n }, (_, i) => ({ id: `s${i + 1}`, action: 'click', target: `t${i + 1}`, value: '', options: '', enabled: true }));
+  Array.from({ length: n }, (_, i) => ({ id: `s${i + 1}`, action: 'click', target: `t${i + 1}`, value: '', options: '', enabled: true, optional: false }));
 const tick = () => new Promise((r) => setTimeout(r));
 let app: ReturnType<typeof mount>;
 afterEach(() => void unmount(app));
@@ -191,7 +191,7 @@ test('context menu: items, disabled Move up, Esc returns focus', async () => {
   rows()[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
   flushSync();
   const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-  expect(items.map((i) => i.textContent)).toEqual(['Add step below', 'Duplicate', 'Move up', 'Move down', 'Disable', 'Delete']);
+  expect(items.map((i) => i.textContent)).toEqual(['Add step below', 'Duplicate', 'Move up', 'Move down', 'Disable', 'Mark optional', 'Delete']);
   expect(items[2]!.disabled).toBe(true);
   await press('Escape');
   expect(document.querySelector('[role="menu"]')).toBeNull();

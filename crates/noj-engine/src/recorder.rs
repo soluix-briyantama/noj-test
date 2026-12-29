@@ -139,6 +139,8 @@ impl RecorderService {
                 value: Some(tab_index.to_string()),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             };
             self.steps.push(step.clone());
@@ -155,6 +157,8 @@ impl RecorderService {
                     value: Some("top".into()),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -172,6 +176,8 @@ impl RecorderService {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -218,6 +224,8 @@ impl RecorderService {
                         value: None,
                         options: Some(opts),
                         enabled: true,
+                        optional: false,
+                        when: None,
                         extra: Default::default(),
                     }
                 } else {
@@ -228,6 +236,8 @@ impl RecorderService {
                         value: None,
                         options: None,
                         enabled: true,
+                        optional: false,
+                        when: None,
                         extra: Default::default(),
                     }
                 };
@@ -250,6 +260,8 @@ impl RecorderService {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.focus_click = Some((step.id.clone(), key));
@@ -270,6 +282,8 @@ impl RecorderService {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -306,6 +320,8 @@ impl RecorderService {
                     value: Some(safe_val),
                     options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -337,6 +353,8 @@ impl RecorderService {
                     value: Some(format!("{{{{{clean_name}}}}}")),
                     options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -362,6 +380,8 @@ impl RecorderService {
                     value: Some(self.masker.mask_str(&value)),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -386,6 +406,8 @@ impl RecorderService {
                     value: None,
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -423,6 +445,8 @@ impl RecorderService {
                     value: Some(chord),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -443,6 +467,8 @@ impl RecorderService {
                     value: Some(files.join("|")),
                     options: None,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -467,6 +493,8 @@ impl RecorderService {
                     value: Some(if accept { "accept" } else { "dismiss" }.into()),
                     options,
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 // Replay arms the answer in advance, so it goes before the step that opened the dialog.
@@ -516,6 +544,8 @@ impl RecorderService {
                     value: expected.map(|v| self.masker.mask_str(&v)),
                     options: Some(opts),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -566,6 +596,8 @@ impl RecorderService {
                     value: expected.map(|v| self.masker.mask_str(&v)),
                     options: Some(opts),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 };
                 self.steps.push(step.clone());
@@ -606,6 +638,8 @@ pub fn spawn_recorder(
                 value: Some(service.start_url().to_owned()),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             };
             service.steps.push(nav.clone());

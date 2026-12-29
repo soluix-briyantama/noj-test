@@ -483,6 +483,7 @@ mod tests {
             primary_locator: None,
             element_key: None,
             heal_candidates: vec![],
+            skip_reason: None,
         }
     }
 

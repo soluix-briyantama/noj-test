@@ -12,7 +12,7 @@ use noj_core::run::{
     PauseReason, RunControl, RunErrorCode as C, RunEvent, RunSelection, RunStatus, StepResult,
     StepStatus,
 };
-use noj_core::testcase::{ActionKind as A, Locator, Param, Step, Target, Test};
+use noj_core::testcase::{ActionKind as A, Locator, Param, Step, StepWhen, Target, Test};
 use noj_core::{
     Clock, DirEntryInfo, ElementSource, FileSystem, RunObserver, TestId, TestLoadError, TestSource,
 };
@@ -120,6 +120,8 @@ fn st(id: &str, action: A) -> Step {
         value: None,
         options: None,
         enabled: true,
+        optional: false,
+        when: None,
         extra: serde_json::Map::new(),
     }
 }
@@ -1562,4 +1564,153 @@ async fn missing_value_is_explicit() {
         (StepStatus::Failed, C::AssertionFailed)
     );
     assert_eq!(r.error.unwrap().actual.as_deref(), Some("no value"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn optional_step_failure_becomes_ignored_and_run_passes() {
+    let mut s1 = st("s1", A::Click).at(".missing-banner");
+    s1.optional = true;
+    let s2 = st("s2", A::Click).at(".ok");
+    let driver = Arc::new(FakeDriver::new().with_element(el("ok", ".ok")));
+    let obs = Arc::new(Obs::default());
+    let ports = EnginePorts {
+        driver,
+        clock: Arc::new(Clk),
+        tests: Arc::new(Tests::default()),
+        elements: Arc::new(NoEl),
+        fs: Arc::new(Files::default()),
+        secrets: Arc::new(noj_core::NoSecrets),
+    };
+    let req = RunRequest {
+        run_id: "run-opt".into(),
+        test_path: "main".into(),
+        test: test_of(vec![s1, s2]),
+        selection: RunSelection::All,
+        workspace_id: None,
+        cli_overrides: BTreeMap::new(),
+        workspace_vars: BTreeMap::new(),
+        env_vars: BTreeMap::new(),
+        secret_env: noj_core::DEFAULT_SECRET_ENV.into(),
+        secret_names: Default::default(),
+        env_secret_names: Default::default(),
+        data_rows: Vec::new(),
+        seed: None,
+        locator_order: vec![],
+        interactive: true,
+        allow_scripts: false,
+        pause_on_failure: true,
+        video_mode: noj_core::VideoMode::Off,
+        screenshot_mode: noj_core::ScreenshotMode::OnFailure,
+        default_timeout_ms: 10_000,
+        workspace_root: PathBuf::from("/ws"),
+    };
+    let (_, j) = start(ports, req, obs.clone());
+    let sum = j.await.unwrap();
+    assert_eq!(sum.status, RunStatus::Passed);
+    let res = results(&obs.events());
+    assert_eq!(res.len(), 2);
+    assert_eq!(res[0].status, StepStatus::Ignored);
+    assert!(res[0].skip_reason.is_some());
+    assert!(res[0].error.is_some());
+    assert!(res[0].heal_candidates.is_empty());
+    assert_eq!(res[1].status, StepStatus::Passed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_visible_exists_and_variable_conditions() {
+    struct MapEl(BTreeMap<String, Vec<Locator>>);
+    impl ElementSource for MapEl {
+        fn locators(&self, k: &str) -> Option<Vec<Locator>> {
+            self.0.get(k).cloned()
+        }
+    }
+
+    let mut els = BTreeMap::new();
+    els.insert("missingModal".into(), vec![css(".missing-modal")]);
+    els.insert("presentBox".into(), vec![css(".present-box")]);
+
+    let mut s1 = st("s1", A::Click).at(".ok");
+    s1.when = Some(StepWhen::Visible {
+        visible: "missingModal".into(),
+        timeout: Some(500),
+    });
+    let mut s2 = st("s2", A::Click).at(".ok");
+    s2.when = Some(StepWhen::Exists {
+        exists: "presentBox".into(),
+        timeout: Some(500),
+    });
+    let mut s3 = st("s3", A::Click).at(".ok");
+    s3.when = Some(StepWhen::Variable {
+        variable: "tier".into(),
+        equals: "VIP".into(),
+    });
+
+    let driver = Arc::new(
+        FakeDriver::new()
+            .with_element(el("ok", ".ok"))
+            .with_element(el("present", ".present-box")),
+    );
+    let obs = Arc::new(Obs::default());
+    let ports = EnginePorts {
+        driver,
+        clock: Arc::new(Clk),
+        tests: Arc::new(Tests::default()),
+        elements: Arc::new(MapEl(els)),
+        fs: Arc::new(Files::default()),
+        secrets: Arc::new(noj_core::NoSecrets),
+    };
+    let mut env_vars = BTreeMap::new();
+    env_vars.insert("tier".into(), "REG".into());
+    let req = RunRequest {
+        run_id: "run-when".into(),
+        test_path: "main".into(),
+        test: test_of(vec![s1, s2, s3]),
+        selection: RunSelection::All,
+        workspace_id: None,
+        cli_overrides: BTreeMap::new(),
+        workspace_vars: BTreeMap::new(),
+        env_vars,
+        secret_env: noj_core::DEFAULT_SECRET_ENV.into(),
+        secret_names: Default::default(),
+        env_secret_names: Default::default(),
+        data_rows: Vec::new(),
+        seed: None,
+        locator_order: vec![],
+        interactive: true,
+        allow_scripts: false,
+        pause_on_failure: false,
+        video_mode: noj_core::VideoMode::Off,
+        screenshot_mode: noj_core::ScreenshotMode::OnFailure,
+        default_timeout_ms: 10_000,
+        workspace_root: PathBuf::from("/ws"),
+    };
+    let (_, j) = start(ports, req, obs.clone());
+    let sum = j.await.unwrap();
+    assert_eq!(sum.status, RunStatus::Passed);
+
+    let res = results(&obs.events());
+    assert_eq!(res.len(), 3);
+    assert_eq!(res[0].status, StepStatus::Skipped);
+    assert!(res[0]
+        .skip_reason
+        .as_deref()
+        .is_some_and(|s| s.contains("missingModal") && s.contains("500ms")));
+    assert_eq!(res[1].status, StepStatus::Passed);
+    assert_eq!(res[2].status, StepStatus::Skipped);
+    assert_eq!(res[2].duration_ms, 0);
+    assert_eq!(
+        res[2].skip_reason.as_deref(),
+        Some("when variable 'tier' did not equal 'VIP'")
+    );
+
+    // Undefined variable in `when` must error the step and run with UnresolvedVariable.
+    let mut bad = st("s1", A::Click).at(".ok");
+    bad.when = Some(StepWhen::Variable {
+        variable: "undef_var".into(),
+        equals: "1".into(),
+    });
+    let (sum2, r2, _) = one(bad, FakeDriver::new().with_element(el("ok", ".ok"))).await;
+    assert_eq!(sum2.status, RunStatus::Errored);
+    assert_eq!(r2.status, StepStatus::Errored);
+    assert_eq!(code(&r2), C::UnresolvedVariable);
 }

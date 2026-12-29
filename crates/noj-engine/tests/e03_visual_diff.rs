@@ -94,6 +94,8 @@ fn visual_test(baseline: &str, threshold: f64) -> Test {
         value: Some(baseline.into()),
         options: Some(opts),
         enabled: true,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     t

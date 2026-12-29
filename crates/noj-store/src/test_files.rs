@@ -365,6 +365,8 @@ mod tests {
             value: Some(value.into()),
             options: None,
             enabled: true,
+            optional: false,
+            when: None,
             extra: Default::default(),
         }
     }

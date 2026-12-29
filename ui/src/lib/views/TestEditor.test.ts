@@ -115,8 +115,8 @@ test('Ctrl+S inside a cell editor does not save', async () => {
 });
 
 const two: StepDto[] = [
-  { id: 's1', action: 'click', target: 'x', value: '', options: '', enabled: true },
-  { id: 's2', action: 'click', target: 'y', value: '', options: '', enabled: true },
+  { id: 's1', action: 'click', target: 'x', value: '', options: '', enabled: true, optional: false },
+  { id: 's2', action: 'click', target: 'y', value: '', options: '', enabled: true, optional: false },
 ];
 const key = (k: string, o: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
 

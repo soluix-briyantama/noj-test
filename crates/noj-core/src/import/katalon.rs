@@ -173,6 +173,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: Some(unquote(arg0)),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "click" => Some(Step {
@@ -182,6 +184,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "doubleClick" => Some(Step {
@@ -191,6 +195,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "rightClick" => Some(Step {
@@ -200,6 +206,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "setText" => Some(Step {
@@ -209,6 +217,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: Some(unquote(arg1)),
                 options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "setEncryptedText" => {
@@ -223,6 +233,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                     value: Some("{{secret_placeholder}}".into()),
                     options: Some(serde_json::Map::from_iter([("clear".into(), true.into())])),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 })
             }
@@ -233,6 +245,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: Some(unquote(arg1)),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "check" => Some(Step {
@@ -242,6 +256,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "uncheck" => Some(Step {
@@ -251,6 +267,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "sendKeys" => Some(Step {
@@ -260,6 +278,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: Some(unquote(arg1)),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "verifyElementPresent" => Some(Step {
@@ -269,6 +289,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: opts(&[("check", json!("exists"))]),
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "verifyElementNotPresent" => Some(Step {
@@ -278,6 +300,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: opts(&[("check", json!("notExists"))]),
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "verifyElementVisible" => Some(Step {
@@ -287,6 +311,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: opts(&[("check", json!("visible"))]),
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "verifyElementText" => Some(Step {
@@ -296,6 +322,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: Some(unquote(arg1)),
                 options: opts(&[("check", json!("textEquals"))]),
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "scrollToElement" => Some(Step {
@@ -305,6 +333,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "waitForElementVisible" => Some(Step {
@@ -314,6 +344,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: opts(&[("kind", json!("element"))]),
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "delay" => {
@@ -325,6 +357,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                     value: Some((secs * 1000).to_string()),
                     options: opts(&[("kind", json!("time"))]),
                     enabled: true,
+                    optional: false,
+                    when: None,
                     extra: Default::default(),
                 })
             }
@@ -335,6 +369,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: Some(unquote(arg1)),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "switchToFrame" => Some(Step {
@@ -344,6 +380,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: None,
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             "switchToWindowIndex" => Some(Step {
@@ -353,6 +391,8 @@ pub fn parse_katalon_script(name: &str, src: &str) -> ImportReport {
                 value: Some(unquote(arg0)),
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Default::default(),
             }),
             _ => None,

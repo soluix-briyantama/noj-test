@@ -117,6 +117,8 @@ async fn pause_on_failure_allows_try_step_and_replace_and_resume() {
         value: None,
         options: None,
         enabled: true,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
 
@@ -190,6 +192,8 @@ async fn pause_on_failure_allows_try_step_and_replace_and_resume() {
         value: None,
         options: None,
         enabled: true,
+        optional: false,
+        when: None,
         extra: Default::default(),
     };
 

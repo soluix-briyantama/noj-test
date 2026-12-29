@@ -82,7 +82,7 @@ fn build_cli() -> Command {
                     Arg::new("data")
                         .long("data")
                         .value_name("PATH")
-                        .help("CSV or JSON data file (workspace-relative)"),
+                        .help("CSV, JSON, or Excel .xlsx data file (workspace-relative; append #SheetName for a specific sheet)"),
                 )
                 .arg(
                     Arg::new("workers")

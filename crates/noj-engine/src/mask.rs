@@ -173,6 +173,7 @@ impl Masker {
                 if let Some(err) = result.error.as_mut() {
                     self.mask_error(err);
                 }
+                self.mask_opt(&mut result.skip_reason);
                 if let Some(ev) = result.evidence.as_mut() {
                     self.mask_evidence(ev);
                 }
@@ -437,6 +438,7 @@ mod tests {
                     confidence: 50,
                     reasons: vec!["text P@ss w0rd!".into()],
                 }],
+                skip_reason: None,
             },
         };
         masker.mask_event(&mut event);

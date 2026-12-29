@@ -1,5 +1,5 @@
 //! Edit commands on a [`Test`]: pure, invertible (R2.3, ADR-0012).
-use crate::testcase::{ActionKind, Step, Target, Test, TestMeta};
+use crate::testcase::{ActionKind, Step, StepWhen, Target, Test, TestMeta};
 use crate::workspace::Extra;
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,11 @@ pub enum EditCommand {
         id: String,
         field: StepField,
         text: String,
+    },
+    SetStepFlags {
+        id: String,
+        optional: bool,
+        when: Option<StepWhen>,
     },
     SetMeta {
         meta: TestMeta,
@@ -145,6 +150,8 @@ pub fn apply(test: &mut Test, cmd: &EditCommand) -> Result<Applied, EditError> {
                 value: None,
                 options: None,
                 enabled: true,
+                optional: false,
+                when: None,
                 extra: Extra::new(),
             };
             Ok(insert(test, at, step, "Add step"))
@@ -200,6 +207,22 @@ pub fn apply(test: &mut Test, cmd: &EditCommand) -> Result<Applied, EditError> {
                 "Disable step"
             };
             Ok(applied(set(old), set(*enabled), label))
+        }
+        EditCommand::SetStepFlags { id, optional, when } => {
+            let i = index_of(test, id)?;
+            let old_optional = test.steps[i].optional;
+            let old_when = test.steps[i].when.clone();
+            test.steps[i].optional = *optional;
+            test.steps[i].when = when.clone();
+            Ok(applied(
+                EditCommand::SetStepFlags {
+                    id: id.clone(),
+                    optional: old_optional,
+                    when: old_when,
+                },
+                cmd.clone(),
+                "Edit step flags",
+            ))
         }
         EditCommand::SetStepField { id, field, text } => {
             let i = index_of(test, id)?;
@@ -780,5 +803,42 @@ mod tests {
             apply(&mut t, &a.redo).unwrap();
             assert_eq!(&t, after);
         }
+    }
+
+    #[test]
+    fn set_step_flags_roundtrips_undo_and_redo() {
+        let mut t = Test::new(
+            crate::ids::TestId::parse("01JF3QA1B2C3D4E5F6G7H8J9KM").unwrap(),
+            "flags".into(),
+        );
+        apply(
+            &mut t,
+            &EditCommand::AddStep {
+                after: None,
+                action: ActionKind::Click,
+            },
+        )
+        .unwrap();
+        let when = Some(StepWhen::Variable {
+            variable: "tier".into(),
+            equals: "VIP".into(),
+        });
+        let a = apply(
+            &mut t,
+            &EditCommand::SetStepFlags {
+                id: "s1".into(),
+                optional: true,
+                when: when.clone(),
+            },
+        )
+        .unwrap();
+        assert!(t.steps[0].optional);
+        assert_eq!(t.steps[0].when, when);
+        apply(&mut t, &a.undo).unwrap();
+        assert!(!t.steps[0].optional);
+        assert_eq!(t.steps[0].when, None);
+        apply(&mut t, &a.redo).unwrap();
+        assert!(t.steps[0].optional);
+        assert_eq!(t.steps[0].when, when);
     }
 }

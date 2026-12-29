@@ -105,6 +105,7 @@ fn record_run(
             primary_locator: None,
             element_key: None,
             heal_candidates: Vec::new(),
+            skip_reason: None,
         },
     });
     if with_video {

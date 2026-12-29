@@ -161,6 +161,7 @@
   --status-failed-fg:  var(--danger);
   --status-healed-fg:  var(--warn);
   --status-skipped-fg: var(--muted);
+  --status-ignored-fg: var(--meta);
   --status-errored-fg: var(--danger);
   --status-running-fg: var(--accent-fg);
   --status-paused-fg:  var(--warn);
@@ -169,6 +170,7 @@
   --status-failed-bg:  color-mix(in srgb, var(--status-failed-fg) 10%, transparent);
   --status-healed-bg:  color-mix(in srgb, var(--status-healed-fg) 10%, transparent);
   --status-skipped-bg: color-mix(in srgb, var(--status-skipped-fg) 10%, transparent);
+  --status-ignored-bg: color-mix(in srgb, var(--status-ignored-fg) 12%, transparent);
   --status-errored-bg: color-mix(in srgb, var(--status-errored-fg) 10%, transparent);
   --status-running-bg: color-mix(in srgb, var(--status-running-fg) 10%, transparent);
   --status-paused-bg:  color-mix(in srgb, var(--status-paused-fg) 10%, transparent);

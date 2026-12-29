@@ -699,6 +699,8 @@ mod tests {
                 .as_object()
                 .cloned(),
             enabled: true,
+            optional: false,
+            when: None,
             extra: Default::default(),
         };
         let Err(StepError::Failed(e)) = execute(&cx, &step, &mut rt).await else {

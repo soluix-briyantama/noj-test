@@ -29,6 +29,8 @@ fn setup_workspace() -> (tempfile::TempDir, OpenWorkspace) {
         target: None,
         value: Some("about:blank".into()),
         options: None,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     ws.apply_edit(
@@ -105,6 +107,8 @@ fn cli_exits_2_on_invalid_args_missing_workspace_or_script_step() {
         target: None,
         value: Some("log('hi')".into()),
         options: None,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     std::fs::write(&test_file, noj_store::to_yaml(&bad).unwrap()).unwrap();
@@ -176,6 +180,8 @@ fn cli_suite_and_tag_preflight_exits_2() {
         target: None,
         value: Some("log('hi')".into()),
         options: None,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     std::fs::write(
@@ -223,6 +229,8 @@ fn cli_validate_rejects_broken_refs_and_duplicate_ids() {
         target: None,
         value: Some("about:blank".into()),
         options: None,
+        optional: false,
+        when: None,
         extra: Default::default(),
     };
     let mut dup = Test::new(noj_store::new_test_id().unwrap(), "dup".into());
@@ -275,6 +283,8 @@ fn cli_validate_warns_but_passes_on_fixed_waits_and_data_columns() {
             target: None,
             value: Some("{{user}}".into()),
             options: None,
+            optional: false,
+            when: None,
             extra: Default::default(),
         },
         Step {
@@ -284,6 +294,8 @@ fn cli_validate_warns_but_passes_on_fixed_waits_and_data_columns() {
             target: None,
             value: Some("10".into()),
             options: Some([("kind".to_owned(), "time".into())].into_iter().collect()),
+            optional: false,
+            when: None,
             extra: Default::default(),
         },
     ];
@@ -343,6 +355,8 @@ fn cli_run_pass_fail_and_report_export_when_browser_installed() {
         target: None,
         value: Some("about:blank".into()),
         options: None,
+        optional: false,
+        when: None,
         extra: Default::default(),
     }];
     std::fs::write(

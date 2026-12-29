@@ -5,6 +5,7 @@ members = [
   "crates/noj-engine",
   "crates/noj-driver",
   "crates/noj-store",
+  "crates/noj-http",
   "crates/noj-cli",
   "src-tauri",
 ]

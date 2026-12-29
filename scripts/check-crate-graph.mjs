@@ -5,13 +5,14 @@ const ALLOWED = {
   'noj-core': [],
   'noj-driver': ['noj-core'],
   'noj-store': ['noj-core'],
-  'noj-engine': ['noj-core', 'noj-driver'],
-  'noj-cli': ['noj-core', 'noj-engine', 'noj-driver', 'noj-store'],
-  'noj-test': ['noj-core', 'noj-engine', 'noj-driver', 'noj-store'],
+  'noj-http': ['noj-core'],
+  'noj-engine': ['noj-core', 'noj-driver', 'noj-http'],
+  'noj-cli': ['noj-core', 'noj-engine', 'noj-driver', 'noj-store', 'noj-http'],
+  'noj-test': ['noj-core', 'noj-engine', 'noj-driver', 'noj-store', 'noj-http'],
 };
-const CORE_BANNED = ['tokio', 'rusqlite', 'keyring'];
+const CORE_BANNED = ['tokio', 'rusqlite', 'keyring', 'rustls', 'h2', 'hyper'];
 const TAURI_BANNED = ['tauri', 'wry', 'tao', 'webview2-com', 'webkit2gtk'];
-const NO_TAURI = ['noj-core', 'noj-engine', 'noj-driver', 'noj-store', 'noj-cli'];
+const NO_TAURI = ['noj-core', 'noj-engine', 'noj-driver', 'noj-store', 'noj-cli', 'noj-http'];
 
 const run = (args) =>
   execFileSync('cargo', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
