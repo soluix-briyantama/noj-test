@@ -6,14 +6,28 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::element::ElementEntry;
+use crate::environment::EnvironmentFile;
+use crate::ids::TestId;
+use crate::suite::SuiteFile;
 use crate::testcase::{Locator, Test};
 
 pub mod katalon;
+pub mod katalon_export;
+pub mod katalon_project;
+pub mod selenium_code;
 pub mod side;
 pub mod snippet;
 
-pub use katalon::{parse_katalon_script, KATALON_SUPPORTED_COMMANDS};
-pub use side::parse_side_json;
+pub use katalon::{
+    parse_katalon_script, parse_katalon_script_with_objects, KATALON_SUPPORTED_COMMANDS,
+};
+pub use katalon_export::export_katalon_project;
+pub use katalon_project::{
+    parse_katalon_object_rs, parse_katalon_profile_glbl, parse_katalon_project_files,
+    parse_katalon_suite_ts,
+};
+pub use selenium_code::{parse_selenium_java, parse_selenium_python};
+pub use side::{export_side_json, parse_side_json};
 pub use snippet::{export_playwright_ts, export_selenium_py};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -40,7 +54,23 @@ pub struct ImportReport {
     /// `(suggested_rel_path, Test)` pairs (e.g. `tests/login.yml`).
     pub tests: Vec<(String, Test)>,
     pub elements: BTreeMap<String, ElementEntry>,
+    pub suites: BTreeMap<String, SuiteFile>,
+    pub environments: BTreeMap<String, EnvironmentFile>,
+    pub data_files: BTreeMap<String, Vec<u8>>,
     pub unmapped: Vec<UnmappedItem>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualProjectFile {
+    pub rel_path: String,
+    pub contents: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MigrationExportReport {
+    pub files: Vec<VirtualProjectFile>,
+    pub skipped_steps: Vec<SkippedStep>,
     pub warnings: Vec<String>,
 }
 
@@ -99,6 +129,24 @@ pub(crate) fn slugify_name(name: &str) -> String {
     } else {
         slug
     }
+}
+
+pub(crate) fn is_secret_like_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["pass", "pwd", "secret", "token", "key", "pin"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+pub(crate) fn make_placeholder_id(idx: usize) -> Result<TestId, ImportError> {
+    // Deterministic valid Crockford base32 26-char ULID; store replaces with fresh ULID on commit if needed.
+    const ALPH: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut s = String::from("010000000000000000000000");
+    let hi = ALPH[(idx / 32) % 32] as char;
+    let lo = ALPH[idx % 32] as char;
+    s.push(hi);
+    s.push(lo);
+    TestId::parse(&s).map_err(|e| ImportError::Parse(e.to_string()))
 }
 
 pub(crate) fn warn_unrunnable(test: &Test, warnings: &mut Vec<String>) {
