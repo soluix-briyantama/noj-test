@@ -1364,6 +1364,7 @@ pub enum ApiSendEventDto {
         header_text: String,
         body_preview: String,
         body_truncated: bool,
+        redacted_ranges: Vec<(usize, usize)>,
     },
     ResponseHead {
         status: u16,
@@ -1395,4 +1396,26 @@ pub struct WindowInfoDto {
     pub label: String,
     pub title: String,
     pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SpoolPageDto {
+    pub exchange_id: String,
+    pub offset: u64,
+    pub text: String,
+    pub bytes_len: u32,
+    pub total_bytes: u64,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImplicitHeaderDto {
+    pub name: String,
+    pub value: String,
+    pub action: String,
+    pub overridden_by_user: bool,
 }

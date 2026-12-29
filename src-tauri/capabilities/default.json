@@ -87,6 +87,9 @@
     "allow-api-secret-delete",
     "allow-api-secret-has",
     "allow-workspace-open-new-window",
-    "allow-workspace-list-windows"
+    "allow-workspace-list-windows",
+    "allow-api-response-read-page",
+    "allow-api-response-save-to-file",
+    "allow-api-implicit-headers-preview"
   ]
 }

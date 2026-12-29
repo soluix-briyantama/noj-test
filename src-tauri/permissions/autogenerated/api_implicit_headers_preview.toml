@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-api-implicit-headers-preview"
+description = "Enables the api_implicit_headers_preview command without any pre-configured scope."
+commands.allow = ["api_implicit_headers_preview"]
+
+[[permission]]
+identifier = "deny-api-implicit-headers-preview"
+description = "Denies the api_implicit_headers_preview command without any pre-configured scope."
+commands.deny = ["api_implicit_headers_preview"]

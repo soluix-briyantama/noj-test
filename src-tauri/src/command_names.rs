@@ -83,4 +83,7 @@ pub const COMMANDS: &[&str] = &[
     "api_secret_has",
     "workspace_open_new_window",
     "workspace_list_windows",
+    "api_response_read_page",
+    "api_response_save_to_file",
+    "api_implicit_headers_preview",
 ];
