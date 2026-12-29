@@ -938,6 +938,24 @@ mod tests {
     }
 
     #[test]
+    fn jsonpath_handles_placeholder_nodes() {
+        let cst =
+            parse_json_cst(r#"{"req": {{req_id}}, "ts": {{ $timestamp }}, "ok": true}"#).unwrap();
+        let req = eval_jsonpath_cst(&cst.root, "$.req").unwrap();
+        assert_eq!(
+            req,
+            vec![JsonNode::Placeholder {
+                raw: "{{req_id}}".into(),
+                name: "req_id".into(),
+            }]
+        );
+        let all = eval_jsonpath_cst(&cst.root, "$.*").unwrap();
+        assert_eq!(all.len(), 3);
+        let none = eval_jsonpath_cst(&cst.root, "$.req.nested").unwrap();
+        assert!(none.is_empty());
+    }
+
+    #[test]
     fn rejects_invalid_queries() {
         let cst = parse_json_cst(r#"{"a":1}"#).unwrap();
         assert!(eval_jsonpath_cst(&cst.root, "a.b").is_err());
