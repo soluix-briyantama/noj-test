@@ -1,4 +1,40 @@
-//! Pure domain HTTP port contracts for the API module (no IO, no async).
+//! Pure domain contracts for the API module (no IO, no async).
+
+pub mod auth;
+pub mod errors;
+pub mod implicit_headers;
+pub mod inheritance;
+pub mod naming;
+pub mod schema;
+pub mod secrets;
+pub mod vars;
+
+pub use auth::{
+    ApiKeyAuthScheme, ApiKeyPlacement, AuthApplyTarget, AuthConfig, AuthError, AuthRegistry,
+    AuthScheme, BasicAuthScheme, BasicCharset, BearerAuthScheme, NoAuthScheme,
+};
+pub use errors::{lookup_error_code, ErrorCodeDef, ERROR_CODES};
+pub use implicit_headers::{
+    resolve_implicit_headers, ImplicitHeaderAction, ResolvedImplicitHeader, DEFAULT_USER_AGENT,
+};
+pub use inheritance::{
+    resolve_effective_auth, resolve_effective_headers, EffectiveHeader, InheritedSource,
+};
+pub use naming::{resolve_case_collision, safe_filename, MAX_SAFE_FILENAME_LEN};
+pub use schema::{
+    apply_explicit_order, sort_item_ids, ApiCollectionFile, ApiFolderFile, ApiRequestFile,
+    ApiRequestSettings, ExtractionRule, ExtractionSource, ExtractionTargetScope, FormField,
+    KeyValueRow, RequestBodySpec, API_SCHEMA_VERSION,
+};
+pub use secrets::{
+    open_envelope, seal_envelope, EnvelopeError, EnvelopePayload, RedactedText, SecretFinding,
+    SecretRedactor, SecretRef, SecretScanner, SecretSeverity, ENVELOPE_THRESHOLD_BYTES,
+    ENVELOPE_VERSION,
+};
+pub use vars::{
+    evaluate_extraction, is_protected_environment, substitute_template, ApiVarScope,
+    MemoizedDynamicCtx, ResolvedVar, TemplateResolution, VarOrigin,
+};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

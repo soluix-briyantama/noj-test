@@ -21,12 +21,13 @@ pub const MIGRATIONS: &[(u32, &str)] = &[
         5,
         include_str!("../../migrations/0005_step_status_ignored.sql"),
     ),
+    (6, include_str!("../../migrations/0006_api_workspace.sql")),
 ];
 
 const DB: &str = "<database>";
 
 /// SQLite corruption / not-a-database -> `Corrupt`; everything else -> `HistoryUnavailable`.
-pub(super) fn map_sqlite(e: rusqlite::Error) -> StoreError {
+pub(crate) fn map_sqlite(e: rusqlite::Error) -> StoreError {
     match e.sqlite_error_code() {
         Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => StoreError::Corrupt {
             path: PathBuf::from(DB),
@@ -39,7 +40,7 @@ pub(super) fn map_sqlite(e: rusqlite::Error) -> StoreError {
 }
 
 /// Replaces the placeholder path in path-carrying errors with the real database file.
-pub(super) fn with_db_path(e: StoreError, db: &Path) -> StoreError {
+pub(crate) fn with_db_path(e: StoreError, db: &Path) -> StoreError {
     match e {
         StoreError::Corrupt { message, .. } => StoreError::Corrupt {
             path: db.to_path_buf(),
@@ -96,11 +97,11 @@ mod tests {
              INSERT INTO run_tests (id,run_id,test_path,test_id,test_name,status,started_at) VALUES ('t1','r1','a','i','n','passed','2001-01-01T00:00:00.000Z');",
         )
         .unwrap();
-        assert_eq!(apply(&mut conn, MIGRATIONS).unwrap(), 5);
+        assert_eq!(apply(&mut conn, MIGRATIONS).unwrap(), 6);
         let v: u32 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 5);
+        assert_eq!(v, 6);
         let tables: i64 = conn
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('step_results','artifacts')",

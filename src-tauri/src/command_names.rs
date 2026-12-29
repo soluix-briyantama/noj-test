@@ -77,4 +77,10 @@ pub const COMMANDS: &[&str] = &[
     "host_save_file",
     "host_clipboard_write",
     "host_reveal_in_folder",
+    "api_secret_list_names",
+    "api_secret_set",
+    "api_secret_delete",
+    "api_secret_has",
+    "workspace_open_new_window",
+    "workspace_list_windows",
 ];

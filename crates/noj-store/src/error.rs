@@ -33,6 +33,8 @@ pub enum StoreError {
     Corrupt { path: PathBuf, message: String },
     #[error("database is locked by another process")]
     DbLocked,
+    #[error("workspace is locked by another process: {}", path.display())]
+    WorkspaceLocked { path: PathBuf },
     #[error("history unavailable: {reason}")]
     HistoryUnavailable { reason: String },
     #[error("{path} changed on disk")]
@@ -47,6 +49,8 @@ pub enum StoreError {
     CircularCall { path: String, cycle: Vec<String> },
     #[error("secret store unavailable: {reason}")]
     SecretStoreUnavailable { reason: String },
+    #[error("refusing to write secret material to {path}: {reason}")]
+    SecretLeakDetected { path: String, reason: String },
 }
 
 impl From<noj_core::SecretError> for StoreError {
@@ -88,6 +92,8 @@ impl StoreError {
             Self::Io { .. } => ErrorCode::Io,
             Self::Corrupt { .. } => ErrorCode::Corrupt,
             Self::DbLocked => ErrorCode::DbLocked,
+            Self::WorkspaceLocked { .. } => ErrorCode::DbLocked,
+
             Self::HistoryUnavailable { .. } => ErrorCode::HistoryUnavailable,
             Self::FileChangedOnDisk { .. } => ErrorCode::FileChangedOnDisk,
             Self::UnsavedEdits { .. } => ErrorCode::UnsavedEdits,
@@ -95,6 +101,7 @@ impl StoreError {
             Self::TestNotFound { .. } => ErrorCode::TestNotFound,
             Self::CircularCall { .. } => ErrorCode::CircularCall,
             Self::SecretStoreUnavailable { .. } => ErrorCode::SecretStoreUnavailable,
+            Self::SecretLeakDetected { .. } => ErrorCode::InvalidArgument,
         }
     }
 }

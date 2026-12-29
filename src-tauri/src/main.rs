@@ -122,6 +122,12 @@ fn main() {
             api_commands::host_save_file,
             api_commands::host_clipboard_write,
             api_commands::host_reveal_in_folder,
+            api_commands::api_secret_list_names,
+            api_commands::api_secret_set,
+            api_commands::api_secret_delete,
+            api_commands::api_secret_has,
+            api_commands::workspace_open_new_window,
+            api_commands::workspace_list_windows,
         ])
         .build(tauri::generate_context!());
     match result {

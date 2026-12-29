@@ -7,17 +7,24 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use noj_core::api::{EngineRequest, HttpVersionPref};
-use noj_core::{ActiveModules, ErrorCode};
+use noj_core::{
+    validate_environment_name, validate_secret_name, ActiveModules, ErrorCode, Secret, WorkspaceId,
+};
 use noj_engine::api::{ApiSendEvent, ApiSendPipeline};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::dto::{ApiSendEventDto, ApiSendRequestDto, FileFilterDto, IpcError, ModulesStateDto};
+use crate::dto::{
+    ApiSendEventDto, ApiSendRequestDto, FileFilterDto, IpcError, ModulesStateDto, WindowInfoDto,
+};
 use crate::state::AppState;
 
+const WINDOW_TITLE: &str = "Nodra - NOJ Test";
+
 static SEND_SEQ: AtomicU64 = AtomicU64::new(1);
+static WINDOW_SEQ: AtomicU64 = AtomicU64::new(1);
 
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
@@ -396,4 +403,209 @@ pub async fn host_reveal_in_folder(
         Ok(())
     })
     .await
+}
+
+fn validate_secret_inputs(env: &str, name: &str) -> Result<(), IpcError> {
+    validate_environment_name(env).map_err(|msg| IpcError::new(ErrorCode::InvalidArgument, msg))?;
+    validate_secret_name(name).map_err(noj_store::StoreError::from)?;
+    Ok(())
+}
+
+fn current_workspace_id(
+    current: &Mutex<Option<noj_store::OpenWorkspace>>,
+) -> Result<WorkspaceId, IpcError> {
+    let guard = lock(current)?;
+    let ws = guard
+        .as_ref()
+        .ok_or_else(|| IpcError::new(ErrorCode::NoOpenWorkspace, "no workspace is open"))?;
+    ws.info()
+        .id
+        .ok_or_else(|| IpcError::new(ErrorCode::InvalidArgument, "workspace has no id"))
+}
+
+#[tauri::command]
+pub async fn api_secret_list_names(
+    state: State<'_, AppState>,
+    env: String,
+) -> Result<Vec<String>, IpcError> {
+    validate_environment_name(&env)
+        .map_err(|msg| IpcError::new(ErrorCode::InvalidArgument, msg))?;
+    let current = Arc::clone(&state.current);
+    blocking(move || {
+        let guard = lock(&current)?;
+        let ws = guard
+            .as_ref()
+            .ok_or_else(|| IpcError::new(ErrorCode::NoOpenWorkspace, "no workspace is open"))?;
+        match ws.read_environment(&env) {
+            Ok(env_file) => Ok(env_file.secrets.into_iter().collect()),
+            Err(noj_store::StoreError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                Ok(Vec::new())
+            }
+            Err(e) => Err(e.into()),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_secret_set(
+    state: State<'_, AppState>,
+    env: String,
+    name: String,
+    value: String,
+) -> Result<(), IpcError> {
+    let current = Arc::clone(&state.current);
+    let secrets = Arc::clone(&state.secrets);
+    blocking(move || {
+        validate_secret_inputs(&env, &name)?;
+        let secret = Secret::new(value).map_err(noj_store::StoreError::from)?;
+        let ws_id = current_workspace_id(&current)?;
+        secrets
+            .set(&ws_id, &env, &name, &secret)
+            .map_err(noj_store::StoreError::from)?;
+        drop(secret);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_secret_delete(
+    state: State<'_, AppState>,
+    env: String,
+    name: String,
+) -> Result<(), IpcError> {
+    let current = Arc::clone(&state.current);
+    let secrets = Arc::clone(&state.secrets);
+    blocking(move || {
+        validate_secret_inputs(&env, &name)?;
+        let ws_id = current_workspace_id(&current)?;
+        secrets
+            .delete(&ws_id, &env, &name)
+            .map_err(noj_store::StoreError::from)?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_secret_has(
+    state: State<'_, AppState>,
+    env: String,
+    name: String,
+) -> Result<bool, IpcError> {
+    let current = Arc::clone(&state.current);
+    let secrets = Arc::clone(&state.secrets);
+    blocking(move || {
+        validate_secret_inputs(&env, &name)?;
+        let ws_id = current_workspace_id(&current)?;
+        let exists = secrets
+            .exists(&ws_id, &env, &name)
+            .map_err(noj_store::StoreError::from)?;
+        Ok(exists)
+    })
+    .await
+}
+
+fn next_window_label() -> String {
+    let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("ws-{seq}")
+}
+
+fn encode_query_component(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+    }
+    out
+}
+
+fn build_window_url_path(path: Option<&str>) -> String {
+    match path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => format!("index.html?workspace={}", encode_query_component(p)),
+        None => "index.html".to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn workspace_open_new_window(
+    app: AppHandle,
+    path: Option<String>,
+) -> Result<WindowInfoDto, IpcError> {
+    let label = next_window_label();
+    let url_path = build_window_url_path(path.as_deref());
+    let window = tauri::WebviewWindowBuilder::new(
+        &app,
+        &label,
+        tauri::WebviewUrl::App(url_path.clone().into()),
+    )
+    .title(WINDOW_TITLE)
+    .inner_size(1280.0, 800.0)
+    .min_inner_size(960.0, 600.0)
+    .build()
+    .map_err(|e| IpcError::new(ErrorCode::Internal, format!("failed to open window: {e}")))?;
+
+    let title = window.title().unwrap_or_else(|_| WINDOW_TITLE.to_string());
+    let url = window.url().map(|u| u.to_string()).unwrap_or(url_path);
+
+    Ok(WindowInfoDto { label, title, url })
+}
+
+#[tauri::command]
+pub async fn workspace_list_windows(app: AppHandle) -> Result<Vec<WindowInfoDto>, IpcError> {
+    let mut windows: Vec<WindowInfoDto> = app
+        .webview_windows()
+        .into_iter()
+        .map(|(label, win)| WindowInfoDto {
+            label,
+            title: win.title().unwrap_or_default(),
+            url: win.url().map(|u| u.to_string()).unwrap_or_default(),
+        })
+        .collect();
+    windows.sort_by(|a, b| a.label.cmp(&b.label));
+    Ok(windows)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_input_validation_accepts_valid_and_rejects_invalid() {
+        assert!(validate_secret_inputs("staging", "API_TOKEN_1").is_ok());
+        assert!(validate_secret_inputs("default", "_secret").is_ok());
+        assert!(validate_secret_inputs("", "API_TOKEN").is_err());
+        assert!(validate_secret_inputs("../prod", "API_TOKEN").is_err());
+        assert!(validate_secret_inputs("staging", "1bad").is_err());
+        assert!(validate_secret_inputs("staging", "bad-name").is_err());
+    }
+
+    #[test]
+    fn window_labels_are_unique_and_prefixed() {
+        let a = next_window_label();
+        let b = next_window_label();
+        assert!(a.starts_with("ws-"));
+        assert!(b.starts_with("ws-"));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn window_url_path_encodes_workspace_query() {
+        assert_eq!(build_window_url_path(None), "index.html");
+        assert_eq!(build_window_url_path(Some("   ")), "index.html");
+        assert_eq!(
+            build_window_url_path(Some("C:\\my ws\\a&b=1")),
+            "index.html?workspace=C%3A%5Cmy%20ws%5Ca%26b%3D1"
+        );
+    }
 }

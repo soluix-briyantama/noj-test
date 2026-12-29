@@ -6,6 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const ENV_SCHEMA_VERSION: u32 = 1;
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginRateLimit {
@@ -27,6 +31,10 @@ pub struct EnvironmentFile {
     pub secrets: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_rate_limit: Option<LoginRateLimit>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub protected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
     pub extra: Extra,
 }
@@ -40,6 +48,8 @@ impl EnvironmentFile {
             variables: BTreeMap::new(),
             secrets: BTreeSet::new(),
             login_rate_limit: None,
+            protected: false,
+            description: None,
             extra: Extra::new(),
         }
     }
