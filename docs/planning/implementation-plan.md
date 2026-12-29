@@ -25,6 +25,7 @@ E00 → E01 → E02 → E03 (membutuhkan E04) → E08 secrets → E06 → E05 (b
 | 3 | E12, E11, E04 S06, E03 S06, E15 S05 | `noj-core::heal`, `noj-core::import`, `noj-driver::webdriver` | Healing membutuhkan persetujuan pengguna; Firefox via WebDriver; impor `.side` |
 | 4 | E13 | `noj-engine` + `rquickjs` di balik feature | Batas sandbox script diterapkan |
 | 5A | E18–E27, #461, #462 | `noj-core::api`, `noj-http`, `noj-store`, `noj-engine`, `noj-cli`, `src-tauri`, `ui/src/lib/api/` | API Core (Request Builder, Response Viewer, Variables, Collections YAML, History, Secrets/Vault, Auth, Workbench UX), installer modular & mode switcher, langkah `optional`/`when` (#461), data Excel `.xlsx` (#462) |
+| 5B | E28, E29 (S01–S07), E30 (S01–S08), #460 | `noj-core::api::{json_cst,signing,verification}`, `noj-core::import`, `noj-store`, `noj-engine`, `src-tauri`, `ui/src/lib/api/{vfe,signature,history}/` | Lossless JSON CST & Vertical Field Editor (E28), Signature Generation & preset BI SNAP v1.0/v1.1 (E29), Signature Verification/Diff/Probing 1.152 varian, kolom verifikasi riwayat SQLite v10 & canary/offline E2E (E30), migrasi Web dua arah 4 langkah Katalon & Selenium (#460) |
 
 ## 4. Daftar periksa per fase
 
@@ -71,6 +72,12 @@ E00 → E01 → E02 → E03 (membutuhkan E04) → E08 secrets → E06 → E05 (b
 - [x] UX Workbench (`TabBar`, `CommandPalette`, `ShortcutsSettings`, `ErrorPresenter`) serta audit WCAG 2.2 AA & alur offline inti (E27)
 - [x] Langkah `optional: true` dan kondisional `when` (`visible` / `exists` / `variable`) (#461), serta run berbasis data Excel `.xlsx#SheetName` (#462)
 
+### Fase 5B
+- [x] Lossless JSON CST (`ByteSpan`, `Placeholder`, `RawFallback` >100 level, patch engine, undo stack 100 langkah, pencarian, normalisasi lenient) & Vertical Field Editor tervirtualisasi dengan bukti performa (edit 1.000 field <100 ms, scroll 10.000 node <=33,3 ms) serta aksesibilitas WCAG 2.2 AA / OP-22 (E28)
+- [x] Signature Generation (`HMAC`, `RSA-PKCS1-v1_5`, `Custom`), pipeline komponen & transform, penempatan header/query/body JSON CST (AR6.18), penyimpanan profil YAML `collections/_signatures/*.sig.yml` + vault kunci PEM terenkripsi, Stage 2.5 pipeline, preset Bank Indonesia SNAP v1.0/v1.1 (OP-7), UI Signature Workbench & self-test vektor RFC (E29)
+- [x] Signature Verification (signature-only, signing string, per-komponen), diff karakter & whitespace terlihat, probing 1.152 varian 7 dimensi berurutan Hamming distance dengan batas konfigurabel & pembatalan, diagnostik clock-skew & checklist berbasis bukti, migrasi SQLite v10 kolom `verification_json` di riwayat, serta sign-off canary secret leak & offline E2E (E30)
+- [x] Migrasi Web dua arah 4 langkah: impor folder proyek Katalon (`.rs`/`.glbl`/`.tc`/`.groovy`/`.ts`/data), ekspor folder Katalon, ekspor Selenium IDE `.side` v2.0, dan impor best-effort kode Selenium WebDriver Python/Java (#460)
+
 ## 5. Dependensi dan blocker
 
 | Item | Memblokir | Keputusan pemilik |
@@ -83,6 +90,9 @@ E00 → E01 → E02 → E03 (membutuhkan E04) → E08 secrets → E06 → E05 (b
 | OP-8 | Awal Fase 3 | Diputuskan: target live `https://tujupan.vercel.app/` untuk uji `storageState` (login-once) & manual-step pause; `fixtures/site/captcha.html` sebagai stand-in deterministik `captcha-gate` di CI (tanpa bypass/evasion captcha sesuai R18.10 / SEC-82) |
 | Q-01..Q-03 (usulan batas fase) | Pemotongan story di 1A | Diselesaikan pada exit Fase 0 (OP-2) |
 | Q-02, SEC-57, Banner copy | Fase 4 (E13) | Diputuskan (default): restricted mode fokus ke `script` step (R14.4) dengan trust berbasis fingerprint per workspace di app data dir (reset saat script berubah); CLI opt-in flag `--allow-scripts` (exit code 2 bila ditolak); banner UI menampilkan daftar lokasi script + tombol `Trust workspace` |
+| OP-7 (BI SNAP) | Fase 5B (E29) | Diputuskan: dua preset BI SNAP v1.0/v1.1 terverifikasi — `bi-snap-asymmetric-token` (`RSA-PKCS1-v1_5-SHA256`, `CLIENT_ID\|X-TIMESTAMP`, Base64 di `X-SIGNATURE`) dan `bi-snap-symmetric-transactional` (`HMAC-SHA512`, `HTTPMethod:RelativeUrl:AccessToken:Lowercase(Hex(SHA-256(JsonMinify(Body)))):X-TIMESTAMP`, Base64 di `X-SIGNATURE`) |
+| OP-22 (Aksesibilitas VFE) | Fase 5B (E28) | Diputuskan: uji otomatis CI Vitest pada tree VFE 10.000 node (`aria-level`, `aria-setsize`, `aria-posinset`, `aria-expanded`, roving `tabindex`, dan 6 alur keyboard-only) ditambah daftar periksa manual 6 alur NVDA + Windows Narrator (`docs/engineering/accessibility-api-checklist.md`) |
+| #460 (Migrasi Web dua arah) | Fase 5B | Diputuskan (seluruh 4 langkah dikirim): impor folder proyek Katalon, ekspor folder Katalon, ekspor Selenium IDE `.side` v2.0, dan impor best-effort kode Selenium WebDriver Python/Java |
 
 ## 6. Pekerjaan awal berbasis risiko
 

@@ -1,5 +1,36 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, test, vi, type Mock } from 'vitest';
+import type * as IpcModule from '../ipc';
+
+const mockSignatureProfileList = vi.fn();
+const mockSignaturePreview = vi.fn();
+const mockSignatureVerify = vi.fn();
+const mockSignatureProbeStart = vi.fn();
+const mockSignatureProbeCancel = vi.fn();
+const mockSignatureDiffCopyText = vi.fn();
+const mockSignatureVariationMatrixDocs = vi.fn();
+const mockSignatureProbeLimitGet = vi.fn();
+const mockSignatureProbeLimitSet = vi.fn();
+const mockApiHistoryAttachVerification = vi.fn();
+const mockHostClipboardWrite = vi.fn();
+
+vi.mock('../ipc', async (importOriginal) => {
+  const actual = await importOriginal<typeof IpcModule>();
+  return {
+    ...actual,
+    signatureProfileList: (...args: unknown[]) => mockSignatureProfileList(...args),
+    signaturePreview: (...args: unknown[]) => mockSignaturePreview(...args),
+    signatureVerify: (...args: unknown[]) => mockSignatureVerify(...args),
+    signatureProbeStart: (...args: unknown[]) => mockSignatureProbeStart(...args),
+    signatureProbeCancel: (...args: unknown[]) => mockSignatureProbeCancel(...args),
+    signatureDiffCopyText: (...args: unknown[]) => mockSignatureDiffCopyText(...args),
+    signatureVariationMatrixDocs: (...args: unknown[]) => mockSignatureVariationMatrixDocs(...args),
+    signatureProbeLimitGet: (...args: unknown[]) => mockSignatureProbeLimitGet(...args),
+    signatureProbeLimitSet: (...args: unknown[]) => mockSignatureProbeLimitSet(...args),
+    apiHistoryAttachVerification: (...args: unknown[]) => mockApiHistoryAttachVerification(...args),
+    hostClipboardWrite: (...args: unknown[]) => mockHostClipboardWrite(...args),
+  };
+});
 
 import CommandPalette, { type CommandPaletteItem } from '../components/CommandPalette.svelte';
 import ErrorPresenter from '../components/ErrorPresenter.svelte';
@@ -19,10 +50,16 @@ import DataLifecycleSettings from './data-lifecycle/DataLifecycleSettings.svelte
 import ApiEnvironmentManager from './environments/ApiEnvironmentManager.svelte';
 import ProtectedConfirmDialog from './environments/ProtectedConfirmDialog.svelte';
 import type { ApiEnvironment } from './environments/types';
+import HistoryPanel from './history/HistoryPanel.svelte';
+import type { HistoryEntry, ProbeReportView, VerificationHistoryRecord, VerificationReportView } from './history/types';
 import HtmlPreview from './HtmlPreview.svelte';
 import RawRequestPanel from './RawRequestPanel.svelte';
 import ResponseViewer from './ResponseViewer.svelte';
+import SignatureTab from './signature/SignatureTab.svelte';
+import SignatureVerifyPanel from './signature/SignatureVerifyPanel.svelte';
+import { defaultSignatureProfileSpec, toInlineAttachment } from './signature/types';
 import TabBar from './tabs/TabBar.svelte';
+import VerticalFieldEditor from './vfe/VerticalFieldEditor.svelte';
 
 let mounted: Record<string, unknown> | null = null;
 let fetchSpy: Mock;
@@ -85,6 +122,29 @@ function assertAllControlsHaveAccessibleNames(root: ParentNode, context: string)
 beforeEach(() => {
   fetchSpy = vi.fn(() => Promise.reject(new Error('Offline audit: external fetch is forbidden')));
   vi.stubGlobal('fetch', fetchSpy);
+  mockSignatureProfileList.mockResolvedValue({ items: [], nextCursor: null });
+  mockSignaturePreview.mockResolvedValue({
+    components: [{ index: 0, label: 'method', rawValue: 'POST', transformedValue: 'POST' }],
+    signingString: 'POST\n/v1/payments\n{"amount":250}',
+    hashedBody: null,
+    finalBody: '{"amount":250}',
+    signature: 'cafebabe1234',
+    placementsApplied: ['header:X-Signature'],
+  });
+  mockSignatureProbeLimitGet.mockResolvedValue(1200);
+  mockSignatureProbeLimitSet.mockImplementation(async (n: number) => n);
+  mockSignatureProbeCancel.mockResolvedValue(true);
+  mockSignatureDiffCopyText.mockResolvedValue('VERDICT: mismatch');
+  mockApiHistoryAttachVerification.mockResolvedValue(true);
+  mockHostClipboardWrite.mockResolvedValue(undefined);
+  mockSignatureVariationMatrixDocs.mockResolvedValue([
+    {
+      name: 'TrailingNewline',
+      variants: ['None', 'Lf', 'CrLf'],
+      count: 3,
+      description: 'Trailing newline variations',
+    },
+  ]);
 });
 
 afterEach(() => {
@@ -475,5 +535,218 @@ describe('WCAG 2.2 AA & Offline Audit — Workbench UX Flow', () => {
     });
     flushSync();
     assertAllControlsHaveAccessibleNames(document.body, 'ErrorPresenter');
+  });
+});
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve();
+  }
+  flushSync();
+}
+
+describe('WCAG 2.2 AA & Offline Audit — Fase 5B VFE, Signature, Verification & History Flow', () => {
+  test('offline E2E flow: BodyPanel VFE edit -> SignatureTab preview -> SignatureVerifyPanel diff & probe -> HistoryPanel verification badges', async () => {
+    // 1. BodyPanel -> switch to Fields (VFE) tab and edit a field value offline.
+    let currentBody = {
+      ...createDefaultBodyState(),
+      activeType: 'json' as const,
+      content: {
+        ...createDefaultBodyState().content,
+        json: '{"amount":100,"currency":"IDR"}',
+      },
+    };
+    const onBodyChange = vi.fn((next) => {
+      currentBody = next;
+    });
+    mounted = mount(BodyPanel, {
+      target: document.body,
+      props: { body: currentBody, onChange: onBodyChange, variables: ['client_id'] },
+    });
+    flushSync();
+
+    const fieldsTab = document.querySelector<HTMLButtonElement>('[data-testid="body-json-mode-fields"]')!;
+    fieldsTab.click();
+    flushSync();
+    expect(document.querySelector('[data-testid="vertical-field-editor"]')).not.toBeNull();
+    assertAllControlsHaveAccessibleNames(document.body, 'BodyPanel (VFE Fields mode)');
+
+    const amountInput = document.querySelector<HTMLInputElement>('[data-testid^="vfe-value-"]')!;
+    amountInput.value = '250';
+    amountInput.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onBodyChange).toHaveBeenCalled();
+    expect(currentBody.content.json).toContain('250');
+
+    // 2. SignatureTab -> live preview renders offline with accessible controls.
+    cleanup();
+    const spec = defaultSignatureProfileSpec();
+    mounted = mount(SignatureTab, {
+      target: document.body,
+      props: {
+        attachment: toInlineAttachment(spec),
+        onChange: vi.fn(),
+        method: 'POST',
+        url: 'https://api.example.test/v1/payments',
+        headers: [['Content-Type', 'application/json']],
+        bodyJson: currentBody.content.json,
+        variables: ['client_id'],
+        secretNames: ['hmac_secret'],
+        latestHistoryId: 'hist-5b-1',
+      },
+    });
+    await flushMicrotasks();
+    assertAllControlsHaveAccessibleNames(document.body, 'SignatureTab');
+    expect(document.querySelector('[data-testid="sig-preview-panel"]')).not.toBeNull();
+
+    // 3. SignatureVerifyPanel -> verify mismatch diff + 1,152-variant probe offline.
+    cleanup();
+    const mismatchReport: VerificationReportView = {
+      verdict: 'mismatch',
+      mode: 'signatureOnly',
+      computedSignature: 'cafebabe1234',
+      expectedSignature: 'deadbeef5678',
+      computedSigningString: 'POST\n/v1/payments\n{"amount":250}',
+      expectedSigningString: null,
+      stringDiff: null,
+      signatureDiff: {
+        spans: [
+          { kind: 'removed', text: 'deadbeef5678' },
+          { kind: 'added', text: 'cafebabe1234' },
+        ],
+        expectedVisible: 'deadbeef5678',
+        actualVisible: 'cafebabe1234',
+        equal: false,
+      },
+      componentDiffs: [],
+      clockSkew: null,
+      checklist: [],
+    };
+    const probeResult: ProbeReportView = {
+      attempted: 12,
+      totalApplicable: 1152,
+      limit: 1200,
+      cancelled: false,
+      limitReached: false,
+      matches: [
+        {
+          distance: 1,
+          differingDimensions: [
+            { dimension: 'TrailingNewline', baseline: 'None', matched: 'Lf' },
+          ],
+        },
+      ],
+    };
+    mockSignatureVerify.mockResolvedValueOnce(mismatchReport);
+    mockSignatureProbeStart.mockImplementationOnce(
+      async (_req: unknown, onEvent?: (ev: unknown) => void) => {
+        onEvent?.({ kind: 'progress', attempted: 12, total: 1152 });
+        onEvent?.({ kind: 'done', report: probeResult });
+        return 'probe-5b-1';
+      },
+    );
+
+    mounted = mount(SignatureVerifyPanel, {
+      target: document.body,
+      props: {
+        method: 'POST',
+        url: 'https://api.example.test/v1/payments',
+        headers: [['Content-Type', 'application/json']],
+        body: currentBody.content.json,
+        spec,
+        latestHistoryId: 'hist-5b-1',
+        autoProbe: true,
+      },
+    });
+    flushSync();
+
+    const sigInput = document.querySelector<HTMLInputElement>('[data-testid="verify-expected-sig"]')!;
+    sigInput.value = 'deadbeef5678';
+    sigInput.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    document.querySelector<HTMLButtonElement>('[data-testid="verify-submit-btn"]')!.click();
+    await flushMicrotasks();
+
+    expect(document.querySelector('[data-testid="signature-diff-view"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="variant-probing-panel"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('TrailingNewline');
+    assertAllControlsHaveAccessibleNames(document.body, 'SignatureVerifyPanel');
+
+    // 4. HistoryPanel -> verification column renders Match / Mismatch badges with accessible controls.
+    cleanup();
+    const matchRecord: VerificationHistoryRecord = {
+      schemaVersion: 1,
+      verdict: 'match',
+      mode: 'signatureOnly',
+      verifiedAt: '2026-12-30T00:00:00Z',
+      report: { ...mismatchReport, verdict: 'match' },
+      probe: null,
+    };
+    const mismatchRecord: VerificationHistoryRecord = {
+      schemaVersion: 1,
+      verdict: 'mismatch',
+      mode: 'signatureOnly',
+      verifiedAt: '2026-12-30T00:01:00Z',
+      report: mismatchReport,
+      probe: probeResult,
+    };
+    const entries: HistoryEntry[] = [
+      {
+        id: 'hist-5b-match',
+        method: 'POST',
+        url: 'https://api.example.test/v1/payments',
+        status: 200,
+        durationMs: 22,
+        responseBytes: 64,
+        timestamp: '2026-12-30T00:00:00Z',
+        pinned: false,
+        requestHeaders: [],
+        requestBody: '{"amount":250}',
+        responseHeaders: [],
+        responseBody: '{"ok":true}',
+        responseBodyStored: true,
+        verificationJson: JSON.stringify(matchRecord),
+      },
+      {
+        id: 'hist-5b-mismatch',
+        method: 'POST',
+        url: 'https://api.example.test/v1/payments',
+        status: 401,
+        durationMs: 18,
+        responseBytes: 48,
+        timestamp: '2026-12-30T00:01:00Z',
+        pinned: false,
+        requestHeaders: [],
+        requestBody: '{"amount":250}',
+        responseHeaders: [],
+        responseBody: '{"error":"bad_sig"}',
+        responseBodyStored: true,
+        verificationJson: JSON.stringify(mismatchRecord),
+      },
+    ];
+    mounted = mount(HistoryPanel, {
+      target: document.body,
+      props: { entries },
+    });
+    flushSync();
+
+    expect(document.querySelector('[data-testid="history-col-verification"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('Match');
+    expect(document.body.textContent).toContain('Mismatch');
+    assertAllControlsHaveAccessibleNames(document.body, 'HistoryPanel (with verification column)');
+
+    // 5. Direct VerticalFieldEditor standalone check.
+    cleanup();
+    mounted = mount(VerticalFieldEditor, {
+      target: document.body,
+      props: {
+        value: '{"id":9007199254740993,"price":1.00,"nested":{"ok":true}}',
+        onchange: vi.fn(),
+        variables: ['client_id'],
+      },
+    });
+    flushSync();
+    assertAllControlsHaveAccessibleNames(document.body, 'VerticalFieldEditor');
   });
 });

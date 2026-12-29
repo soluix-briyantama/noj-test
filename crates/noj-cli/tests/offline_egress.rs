@@ -8,6 +8,15 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
+use noj_core::api::json_cst::{apply_cst_patch, CstPatchOp, CstPathSegment, CstValueInput};
+use noj_core::api::secrets::SecretRedactor;
+use noj_core::api::signing::{
+    compute_hmac, encode_signature, ComponentSource, HashAlgo, HmacKeyEncoding, NonceConfig,
+    SignatureAlgorithm, SignatureAttachment, SignatureEncoding, SignaturePlacement,
+    SignatureProfileFile, SignatureProfileSpec, SigningComponent, TimestampConfig, TimestampFormat,
+    TrailingNewline, SIGNATURE_PROFILE_SCHEMA_VERSION,
+};
+use noj_core::api::verification::{ExpectedVerificationInput, VerificationVerdict};
 use noj_core::api::{
     ApiCollectionFile, ApiKeyPlacement, ApiRequestFile, ApiVarScope, AuthConfig, BasicCharset,
     DefaultOutboundPolicy, KeyValueRow, NetworkPurpose, OutboundDecision, OutboundPolicy,
@@ -20,17 +29,33 @@ use noj_engine::api::history::{
     MaskedHistoryRecord,
 };
 use noj_engine::api::pipeline::{prepare_send, FullSendInput};
+use noj_engine::api::verification::{
+    run_cancellable_probe, verify_request_signature, VerificationHistoryRecord,
+    VerificationHistoryRecorder, VERIFICATION_HISTORY_SCHEMA_VERSION,
+};
 use noj_store::{
     open_workspace_db, workspace_db_path, ApiHistoryEntry, ApiHistoryStore, ApiWorkspaceRepo, Deps,
-    OpenWorkspace, StdFileSystem, StoreError, SystemClock, WorkspaceRoot,
+    OpenWorkspace, SignatureProfileRepo, StdFileSystem, StoreError, SystemClock, WorkspaceRoot,
 };
+use tokio_util::sync::CancellationToken;
 
 const CANARY_VAR: &str = "CANARY_VAR_SECRET_991";
 const CANARY_BASIC: &str = "CANARY_BASIC_PASS_992";
 const CANARY_BEARER: &str = "CANARY_BEARER_TOK_993";
 const CANARY_APIKEY: &str = "CANARY_APIKEY_VAL_994";
+const CANARY_SIG_HMAC: &str = "CANARY_SIG_HMAC_995";
+const CANARY_SIG_RSA_PEM: &str = "CANARY_SIG_RSA_PEM_996";
+const CANARY_SIG_PEM_PASS: &str = "CANARY_SIG_PEM_PASS_997";
 
-const ALL_CANARIES: [&str; 4] = [CANARY_VAR, CANARY_BASIC, CANARY_BEARER, CANARY_APIKEY];
+const ALL_CANARIES: [&str; 7] = [
+    CANARY_VAR,
+    CANARY_BASIC,
+    CANARY_BEARER,
+    CANARY_APIKEY,
+    CANARY_SIG_HMAC,
+    CANARY_SIG_RSA_PEM,
+    CANARY_SIG_PEM_PASS,
+];
 
 fn cli_bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_noj-cli"))
@@ -45,10 +70,23 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 
 fn assert_zero_canaries(surface: &str, bytes: &[u8]) {
     for canary in ALL_CANARIES {
-        assert!(
-            !contains_bytes(bytes, canary.as_bytes()),
-            "canary secret '{canary}' leaked into surface '{surface}'"
-        );
+        let raw = canary.as_bytes();
+        let b64 = encode_signature(raw, SignatureEncoding::Base64);
+        let b64url = encode_signature(raw, SignatureEncoding::Base64Url);
+        let hex_lower = encode_signature(raw, SignatureEncoding::HexLower);
+        let hex_upper = encode_signature(raw, SignatureEncoding::HexUpper);
+        for (form, needle) in [
+            ("raw", raw),
+            ("base64", b64.as_bytes()),
+            ("base64url", b64url.as_bytes()),
+            ("hex_lower", hex_lower.as_bytes()),
+            ("hex_upper", hex_upper.as_bytes()),
+        ] {
+            assert!(
+                !contains_bytes(bytes, needle),
+                "canary secret '{canary}' ({form}) leaked into surface '{surface}'"
+            );
+        }
     }
 }
 
@@ -418,4 +456,214 @@ fn canary_secrets_zero_leak_in_sqlite_db_and_workspace_yaml() {
     let env_files = scan_dir_files_recursive(&tmp.path().join("environments"));
     assert!(col_files >= 2, "expected collection + request YAML files");
     assert!(env_files >= 1, "expected environment YAML file");
+}
+
+#[test]
+fn fase_5b_offline_signature_vfe_verification_zero_canary_leak() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws_id = WorkspaceId::parse("01ARZ3NDEKTSV4RRFFQ69G5FAW").unwrap();
+    let fs = Arc::new(StdFileSystem);
+    let deps = Deps {
+        fs: fs.clone(),
+        clock: Arc::new(SystemClock),
+    };
+    let _ws = OpenWorkspace::create(tmp.path(), "Fase5bOfflineWs", ws_id, deps).unwrap();
+    let root = WorkspaceRoot::open(tmp.path()).unwrap();
+
+    // 1. Persist a Signature Profile under `collections/_signatures/*.sig.yml` via SignatureProfileRepo.
+    let sig_spec = SignatureProfileSpec {
+        algorithm: SignatureAlgorithm::Hmac {
+            hash: HashAlgo::Sha256,
+            secret_ref: SecretRef::new("sig_hmac_key"),
+            key_encoding: HmacKeyEncoding::PlainText,
+        },
+        components: vec![
+            SigningComponent::new(ComponentSource::Method),
+            SigningComponent::new(ComponentSource::Path),
+            SigningComponent::new(ComponentSource::Timestamp),
+            SigningComponent::new(ComponentSource::BodyRaw),
+        ],
+        separator: "\n".to_owned(),
+        trailing_newline: TrailingNewline::None,
+        output_encoding: SignatureEncoding::HexLower,
+        placements: vec![SignaturePlacement::Header {
+            name: "X-Signature".to_owned(),
+        }],
+        timestamp: TimestampConfig {
+            format: TimestampFormat::UnixSeconds,
+            tz_offset_minutes: 0,
+        },
+        nonce: NonceConfig::default(),
+    };
+    let profile = SignatureProfileFile {
+        schema_version: SIGNATURE_PROFILE_SCHEMA_VERSION,
+        id: "canary-hmac".to_owned(),
+        name: "Canary HMAC Profile".to_owned(),
+        description: Some("Offline E2E sign-off profile".to_owned()),
+        spec: sig_spec.clone(),
+        extra: Default::default(),
+    };
+    SignatureProfileRepo::create_profile(fs.as_ref(), &root, &profile).unwrap();
+    assert!(tmp
+        .path()
+        .join("collections/_signatures/canary-hmac.sig.yml")
+        .is_file());
+
+    // 2. Patch a JSON request body via VFE `apply_cst_patch` and persist request referencing the profile.
+    let raw_json = "{\"id\": 9007199254740993, \"amount\": 1.00, \"name\": \"old\"}\r\n";
+    let patched = apply_cst_patch(
+        raw_json,
+        &CstPatchOp::SetValue {
+            path: vec![CstPathSegment::ObjectEntry {
+                index: 2,
+                key: "name".to_owned(),
+            }],
+            value: CstValueInput::String {
+                decoded: "updated".to_owned(),
+            },
+        },
+    )
+    .expect("VFE CST patch must succeed");
+    assert_eq!(
+        patched.source,
+        "{\"id\": 9007199254740993, \"amount\": 1.00, \"name\": \"updated\"}\r\n"
+    );
+
+    let repo = ApiWorkspaceRepo::new();
+    let col = ApiCollectionFile::new("col-5b", "Fase 5B Collection");
+    repo.save_collection(&root, "fase-5b", &col, &ALL_CANARIES)
+        .unwrap();
+
+    let mut req = ApiRequestFile::new(
+        "req-vfe-sig",
+        "VFE Signed Request",
+        "POST",
+        "https://api.example.test/v1/payments",
+    );
+    req.body = RequestBodySpec::Json {
+        raw: patched.source.clone(),
+    };
+    req.signature = SignatureAttachment::Profile {
+        profile_id: "canary-hmac".to_owned(),
+    };
+    repo.save_request(
+        &root,
+        "collections/fase-5b",
+        "req-vfe-sig",
+        &req,
+        &ALL_CANARIES,
+    )
+    .unwrap();
+
+    // 3. Run verification + 1,152-variant probe using CANARY_SIG_HMAC_995, scrub via VerificationHistoryRecorder,
+    //    and persist into real `.noj-test/noj-test.db` via ApiHistoryStore::attach_verification.
+    let utc_millis = 1_791_860_400_000_i64;
+    let hmac_b64 = encode_signature(CANARY_SIG_HMAC.as_bytes(), SignatureEncoding::Base64);
+    let send_input = FullSendInput {
+        request: req,
+        scope: ApiVarScope::default(),
+        auth_resolved: AuthConfig::None,
+        signature_resolved: Some(sig_spec),
+        secret_values: BTreeMap::from([("sig_hmac_key".to_owned(), hmac_b64.clone())]),
+        confirm_unresolved: false,
+        dyn_seed: 55,
+    };
+
+    let target_signing_string = format!(
+        "POST\n/v1/payments\n{}\n{}\n",
+        utc_millis / 1000,
+        patched.source
+    );
+    let target_sig = encode_signature(
+        &compute_hmac(
+            HashAlgo::Sha256,
+            CANARY_SIG_HMAC.as_bytes(),
+            target_signing_string.as_bytes(),
+        ),
+        SignatureEncoding::HexLower,
+    );
+
+    let report = verify_request_signature(
+        &send_input,
+        &ExpectedVerificationInput::SignatureOnly {
+            expected_signature: target_sig.clone(),
+        },
+        None,
+        utc_millis,
+    )
+    .expect("verify_request_signature must succeed");
+    assert_eq!(report.verdict, VerificationVerdict::Mismatch);
+
+    let probe = run_cancellable_probe(
+        &send_input,
+        &target_sig,
+        1200,
+        utc_millis,
+        CancellationToken::new(),
+        &|_| {},
+    )
+    .expect("run_cancellable_probe must succeed");
+    assert!(!probe.matches.is_empty());
+
+    let redactor = SecretRedactor::new(&[
+        CANARY_SIG_HMAC.to_owned(),
+        hmac_b64,
+        CANARY_SIG_RSA_PEM.to_owned(),
+        CANARY_SIG_PEM_PASS.to_owned(),
+    ]);
+    let record = VerificationHistoryRecord {
+        schema_version: VERIFICATION_HISTORY_SCHEMA_VERSION,
+        verdict: report.verdict,
+        mode: "signatureOnly".to_owned(),
+        verified_at: "2026-12-30T00:00:00Z".to_owned(),
+        report,
+        probe: Some(probe),
+    };
+    let raw_json_rec = record.to_json_string().unwrap();
+    let scrubbed_json = VerificationHistoryRecorder::scrub_json(&raw_json_rec, &redactor);
+
+    let mut conn = open_workspace_db(&root).unwrap();
+    let hist_row = ApiHistoryEntry {
+        id: "h-5b-verify".to_owned(),
+        method: "POST".to_owned(),
+        url: "https://api.example.test/v1/payments".to_owned(),
+        status: Some(200),
+        duration_ms: 15,
+        request_headers_json: "[]".to_owned(),
+        raw_request_masked: "POST /v1/payments HTTP/1.1\r\n\r\n".to_owned(),
+        response_headers_json: "[]".to_owned(),
+        response_body_masked: Some("{\"ok\":true}".to_owned()),
+        response_size_bytes: 11,
+        pinned: false,
+        created_at: "2026-12-30T00:00:00Z".to_owned(),
+        verification_json: None,
+    };
+    ApiHistoryStore::insert(&mut conn, &hist_row).unwrap();
+    assert!(
+        ApiHistoryStore::attach_verification(&mut conn, "h-5b-verify", &scrubbed_json).unwrap()
+    );
+
+    // 4. Checkpoint WAL, close DB, and raw-byte scan `.db`, `-wal`, `-shm`, and `collections/`.
+    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    drop(conn);
+
+    let db_path = workspace_db_path(&root).unwrap();
+    let db_bytes = std::fs::read(&db_path).unwrap();
+    assert!(!db_bytes.is_empty());
+    assert_zero_canaries("fase5b:sqlite:.noj-test/noj-test.db", &db_bytes);
+    for suffix in ["-wal", "-shm"] {
+        let mut os = db_path.as_os_str().to_os_string();
+        os.push(suffix);
+        let sidecar = std::path::PathBuf::from(os);
+        if sidecar.exists() {
+            let bytes = std::fs::read(&sidecar).unwrap();
+            assert_zero_canaries(&format!("fase5b:sqlite:noj-test.db{suffix}"), &bytes);
+        }
+    }
+
+    let scanned = scan_dir_files_recursive(&tmp.path().join("collections"));
+    assert!(
+        scanned >= 3,
+        "expected collection + request + signature profile YAML files, got {scanned}"
+    );
 }
