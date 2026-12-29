@@ -93,4 +93,5 @@ pub const COMMANDS: &[&str] = &[
     "api_history_delete",
     "api_history_clear",
     "api_env_effective_vars",
+    "api_copy_secret_with_autoclear",
 ];

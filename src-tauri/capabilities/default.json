@@ -97,6 +97,7 @@
     "allow-api-history-pin",
     "allow-api-history-delete",
     "allow-api-history-clear",
-    "allow-api-env-effective-vars"
+    "allow-api-env-effective-vars",
+    "allow-api-copy-secret-with-autoclear"
   ]
 }

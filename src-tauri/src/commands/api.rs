@@ -280,6 +280,238 @@ pub async fn host_clipboard_write(text: String) -> Result<(), IpcError> {
     blocking(move || write_clipboard_os(&text)).await
 }
 
+/// Pure-Rust FIPS 180-4 SHA-256 digest (avoids adding crate dependencies).
+fn sha256_digest(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
+        0xc671_78f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity((data.len() + 9 + 63) & !63);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while (msg.len() + 8) % 64 != 0 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.as_chunks::<64>().0 {
+        let mut w = [0u32; 64];
+        for (i, &word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(word);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        let delta = [a, b, c, d, e, f, g, hh];
+        for (acc, d_val) in h.iter_mut().zip(delta) {
+            *acc = acc.wrapping_add(d_val);
+        }
+    }
+
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn clamp_autoclear_secs(clear_after_secs: Option<u32>) -> u32 {
+    clear_after_secs.unwrap_or(30).clamp(5, 300)
+}
+
+fn should_clear_clipboard(expected_digest: &[u8; 32], current_clipboard: &str) -> bool {
+    sha256_digest(current_clipboard.as_bytes()) == *expected_digest
+}
+
+/// Copies a secret value to the OS clipboard and schedules an auto-clear after
+/// `clear_after_secs` (clamped to `5..=300`, default `30`), clearing ONLY if the
+/// clipboard's SHA-256 digest still matches the copied secret (#666).
+#[tauri::command]
+pub async fn api_copy_secret_with_autoclear(
+    secret_value: String,
+    clear_after_secs: Option<u32>,
+) -> Result<u32, IpcError> {
+    let secs = clamp_autoclear_secs(clear_after_secs);
+    let expected_digest = sha256_digest(secret_value.as_bytes());
+    blocking(move || write_clipboard_os(&secret_value)).await?;
+
+    tauri::async_runtime::spawn(async move {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            std::thread::sleep(std::time::Duration::from_secs(u64::from(secs)));
+            if let Ok(current) = read_clipboard_os() {
+                if should_clear_clipboard(&expected_digest, &current) {
+                    let _ = write_clipboard_os("");
+                }
+            }
+        })
+        .await;
+    });
+
+    Ok(secs)
+}
+
+fn read_clipboard_os() -> Result<String, IpcError> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let output = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-Clipboard -Raw",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| IpcError::new(ErrorCode::Io, format!("clipboard read failed: {e}")))?;
+        if !output.status.success() {
+            return Err(IpcError::new(
+                ErrorCode::Io,
+                format!("Get-Clipboard exited with status {}", output.status),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("pbpaste")
+            .output()
+            .map_err(|e| IpcError::new(ErrorCode::Io, format!("pbpaste failed: {e}")))?;
+        if !output.status.success() {
+            return Err(IpcError::new(
+                ErrorCode::Io,
+                format!("pbpaste exited with status {}", output.status),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        for (bin, args) in [
+            ("wl-paste", &["--no-newline"][..]),
+            ("xclip", &["-selection", "clipboard", "-o"][..]),
+        ] {
+            if let Ok(output) = Command::new(bin).args(args).output() {
+                if output.status.success() {
+                    return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+                }
+            }
+        }
+        Err(IpcError::new(
+            ErrorCode::Io,
+            "no clipboard read utility (wl-paste/xclip) available",
+        ))
+    }
+}
+
 fn write_clipboard_os(text: &str) -> Result<(), IpcError> {
     #[cfg(target_os = "windows")]
     {
@@ -1018,5 +1250,34 @@ mod tests {
         assert!((clamp_zoom_factor(3.5) - 2.0).abs() < f64::EPSILON);
         assert!((clamp_zoom_factor(1.25) - 1.25).abs() < f64::EPSILON);
         assert!((clamp_zoom_factor(f64::NAN) - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn sha256_digest_matches_fips_vectors() {
+        let hex =
+            |bytes: [u8; 32]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        assert_eq!(
+            hex(sha256_digest(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex(sha256_digest(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn autoclear_clamps_timeout_and_compares_digest() {
+        assert_eq!(clamp_autoclear_secs(None), 30);
+        assert_eq!(clamp_autoclear_secs(Some(1)), 5);
+        assert_eq!(clamp_autoclear_secs(Some(600)), 300);
+        assert_eq!(clamp_autoclear_secs(Some(45)), 45);
+
+        let digest = sha256_digest(b"tok_live_secret_123");
+        assert!(should_clear_clipboard(&digest, "tok_live_secret_123"));
+        assert!(!should_clear_clipboard(
+            &digest,
+            "user_copied_something_else"
+        ));
     }
 }
