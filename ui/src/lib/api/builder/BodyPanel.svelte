@@ -1,4 +1,12 @@
 <script lang="ts">
+  import { t } from '../../i18n/i18n.svelte';
+  import VerticalFieldEditor from '../vfe/VerticalFieldEditor.svelte';
+  import {
+    normalizeLenientJson,
+    parseJsonCstSpanned,
+    type JsonCstError,
+  } from '../vfe/vfeCst';
+  import VfeLenientImportDialog from '../vfe/VfeLenientImportDialog.svelte';
   import BinaryBodyEditor from './BinaryBodyEditor.svelte';
   import BodyTypeSwitch from './BodyTypeSwitch.svelte';
   import FormDataEditor from './FormDataEditor.svelte';
@@ -10,11 +18,46 @@
     onChange: (next: BodyState) => void;
     onChooseBinaryFile?: () => void;
     onPickFormFile?: (rowId: string) => void;
+    variables?: string[];
   }
 
-  let { body, onChange, onChooseBinaryFile, onPickFormFile }: Props = $props();
+  let { body, onChange, onChooseBinaryFile, onPickFormFile, variables = [] }: Props = $props();
 
   let switchWarning = $state<string | null>(null);
+  let jsonMode = $state<'raw' | 'fields'>('raw');
+  let jsonSwitchError = $state<JsonCstError | null>(null);
+  let lenientDialogOpen = $state(false);
+
+  const canOfferLenientFix = $derived.by(() => {
+    if (!jsonSwitchError) return false;
+    const check = normalizeLenientJson(body.content.json);
+    return (
+      check.ok &&
+      (check.result.strippedComments > 0 || check.result.strippedTrailingCommas > 0)
+    );
+  });
+
+  function switchJsonMode(nextMode: 'raw' | 'fields'): void {
+    if (nextMode === jsonMode) return;
+    if (nextMode === 'raw') {
+      jsonSwitchError = null;
+      jsonMode = 'raw';
+      return;
+    }
+    const text = body.content.json;
+    if (text.trim().length === 0) {
+      jsonSwitchError = null;
+      jsonMode = 'fields';
+      return;
+    }
+    const parsed = parseJsonCstSpanned(text);
+    if (!parsed.ok) {
+      jsonSwitchError = parsed.error;
+      return;
+    }
+    jsonSwitchError = null;
+    jsonMode = 'fields';
+  }
 
   const RAW_CONTENT_TYPES = [
     'text/plain',
@@ -50,6 +93,7 @@
   }
 
   function updateJson(next: string): void {
+    if (jsonSwitchError) jsonSwitchError = null;
     onChange({
       ...body,
       content: { ...body.content, json: next },
@@ -112,15 +156,86 @@
   {#if body.activeType === 'none'}
     <p class="empty-hint" data-testid="body-none-hint">This request does not have a body.</p>
   {:else if body.activeType === 'json'}
-    <textarea
-      class="body-textarea"
-      data-testid="body-json-input"
-      aria-label="JSON request body"
-      placeholder={'{\n  "key": "value"\n}'}
-      rows={10}
-      value={body.content.json}
-      oninput={(e) => updateJson(e.currentTarget.value)}
-    ></textarea>
+    <div
+      class="json-mode-tabs"
+      role="tablist"
+      aria-label={t('vfe.modeTablistLabel')}
+      data-testid="body-json-mode-tabs"
+    >
+      <button
+        type="button"
+        role="tab"
+        class="json-mode-tab"
+        class:active={jsonMode === 'raw'}
+        aria-selected={jsonMode === 'raw'}
+        data-testid="body-json-mode-raw"
+        onclick={() => switchJsonMode('raw')}
+      >
+        {t('vfe.modeRaw')}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="json-mode-tab"
+        class:active={jsonMode === 'fields'}
+        aria-selected={jsonMode === 'fields'}
+        data-testid="body-json-mode-fields"
+        onclick={() => switchJsonMode('fields')}
+      >
+        {t('vfe.modeFields')}
+      </button>
+    </div>
+
+    {#if jsonSwitchError}
+      <div class="json-error-banner" role="alert" data-testid="body-json-parse-error">
+        <span>
+          {t('vfe.invalidJsonTitle', {
+            line: jsonSwitchError.line,
+            column: jsonSwitchError.column,
+          })}: {jsonSwitchError.message}
+        </span>
+        {#if canOfferLenientFix}
+          <button
+            type="button"
+            class="lenient-btn"
+            data-testid="body-json-lenient-btn"
+            onclick={() => (lenientDialogOpen = true)}
+          >
+            {t('vfe.normalizeLenientAction')}
+          </button>
+        {/if}
+      </div>
+    {/if}
+
+    {#if jsonMode === 'raw'}
+      <textarea
+        class="body-textarea"
+        data-testid="body-json-input"
+        aria-label="JSON request body"
+        placeholder={'{\n  "key": "value"\n}'}
+        rows={10}
+        value={body.content.json}
+        oninput={(e) => updateJson(e.currentTarget.value)}
+      ></textarea>
+    {:else}
+      <VerticalFieldEditor
+        value={body.content.json}
+        onchange={updateJson}
+        {variables}
+      />
+    {/if}
+
+    <VfeLenientImportDialog
+      open={lenientDialogOpen}
+      initialText={body.content.json}
+      onApply={(normalized) => {
+        lenientDialogOpen = false;
+        jsonSwitchError = null;
+        updateJson(normalized);
+        jsonMode = 'fields';
+      }}
+      onCancel={() => (lenientDialogOpen = false)}
+    />
   {:else if body.activeType === 'raw'}
     <div class="raw-controls">
       <label class="raw-label">
@@ -227,6 +342,59 @@
     border-radius: var(--radius-sm);
     padding: 0 var(--space-2);
     font-size: var(--text-xs);
+  }
+
+  .json-mode-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    align-self: flex-start;
+  }
+
+  .json-mode-tab {
+    height: 24px;
+    padding: 0 var(--space-2);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+
+  .json-mode-tab.active {
+    background: var(--sel);
+    color: var(--fg);
+    font-weight: var(--weight-medium);
+  }
+
+  .json-error-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--fail);
+    border-radius: var(--radius-sm);
+    background: var(--status-fail-bg, rgba(220, 38, 38, 0.1));
+    color: var(--fail);
+    font-size: var(--text-xs);
+  }
+
+  .lenient-btn {
+    height: 24px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--fail);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--fail);
+    font-size: var(--text-xs);
+    cursor: pointer;
   }
 
   .body-textarea {

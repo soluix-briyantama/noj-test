@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use noj_core::api::json_cst::{CstPatchOp, JsonCstError, JsonCstPatchError};
 use noj_core::api::vars::{ApiVarScope, VarOrigin};
 use noj_core::api::{
     resolve_implicit_headers, EngineRequest, HttpVersionPref, ImplicitHeaderAction,
@@ -16,6 +17,9 @@ use noj_core::{
     validate_environment_name, validate_secret_name, ActiveModules, ErrorCode, Secret, WorkspaceId,
 };
 use noj_engine::api::environments::compute_effective_variables;
+use noj_engine::api::vfe::{
+    normalize_lenient_json_for_vfe, parse_json_for_vfe, patch_json_for_vfe, search_json_for_vfe,
+};
 use noj_engine::api::{ApiSendEvent, ApiSendPipeline};
 use noj_store::{
     open_workspace_db, ApiCollectionIndex, ApiEnvCurrentStore, ApiFolderIndex, ApiHistoryEntry,
@@ -30,8 +34,9 @@ use tokio_util::sync::CancellationToken;
 use crate::dto::{
     ApiCollectionIndexDto, ApiFolderIndexDto, ApiRequestMetaDto, ApiSendEventDto,
     ApiSendRequestDto, ApiWorkspaceIndexDto, AppLogEntryDto, EffectiveVarDto, FileFilterDto,
-    HistoryEntryDto, HistorySearchDto, ImplicitHeaderDto, IpcError, ModulesStateDto,
-    PurgeSummaryDto, SpoolPageDto, WindowInfoDto,
+    HistoryEntryDto, HistorySearchDto, ImplicitHeaderDto, IpcError, JsonCstParseDto,
+    JsonCstPatchDto, JsonCstSearchDto, JsonLenientNormalizeDto, ModulesStateDto, PurgeSummaryDto,
+    SpoolPageDto, WindowInfoDto,
 };
 use crate::logging::AppLogRing;
 use crate::state::AppState;
@@ -1437,6 +1442,92 @@ pub async fn app_purge_local_data(
     let response_spool = Arc::clone(&state.response_spool);
     blocking(move || {
         purge_local_data_at(&app_data_dir, &app_logs, &response_spool, &confirm_phrase)
+    })
+    .await
+}
+
+fn map_cst_error(err: JsonCstError) -> IpcError {
+    IpcError {
+        code: ErrorCode::InvalidArgument,
+        message: err.to_string(),
+        details: Some(serde_json::json!({
+            "offset": err.offset,
+            "line": err.line,
+            "column": err.column,
+            "message": err.message,
+        })),
+    }
+}
+
+fn map_cst_patch_error(err: JsonCstPatchError) -> IpcError {
+    match err {
+        JsonCstPatchError::Parse(e) => map_cst_error(e),
+        JsonCstPatchError::LossyTypeChange { ref reason } => IpcError {
+            code: ErrorCode::InvalidArgument,
+            message: err.to_string(),
+            details: Some(serde_json::json!({
+                "kind": "lossyTypeChange",
+                "reason": reason,
+            })),
+        },
+        other => IpcError::new(ErrorCode::InvalidArgument, other.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn api_json_cst_parse(
+    input: String,
+    depth_limit: Option<u32>,
+) -> Result<JsonCstParseDto, IpcError> {
+    blocking(move || {
+        let parsed =
+            parse_json_for_vfe(&input, depth_limit.map(|d| d as usize)).map_err(map_cst_error)?;
+        Ok(JsonCstParseDto {
+            root: parsed.root,
+            duplicate_paths: parsed.duplicate_paths,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_json_cst_patch(
+    source: String,
+    op: CstPatchOp,
+) -> Result<JsonCstPatchDto, IpcError> {
+    blocking(move || {
+        let outcome = patch_json_for_vfe(&source, &op).map_err(map_cst_patch_error)?;
+        Ok(JsonCstPatchDto {
+            source: outcome.source,
+            duplicate_paths: outcome.duplicate_paths,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_json_cst_search(
+    input: String,
+    query: String,
+) -> Result<JsonCstSearchDto, IpcError> {
+    blocking(move || {
+        let matches = search_json_for_vfe(&input, &query).map_err(map_cst_error)?;
+        Ok(JsonCstSearchDto { matches })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn api_json_lenient_normalize(
+    input: String,
+) -> Result<JsonLenientNormalizeDto, IpcError> {
+    blocking(move || {
+        let res = normalize_lenient_json_for_vfe(&input).map_err(map_cst_error)?;
+        Ok(JsonLenientNormalizeDto {
+            normalized: res.normalized,
+            stripped_comments: res.stripped_comments,
+            stripped_trailing_commas: res.stripped_trailing_commas,
+        })
     })
     .await
 }
