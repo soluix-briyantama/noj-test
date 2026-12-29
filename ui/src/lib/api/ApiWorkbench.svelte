@@ -4,9 +4,22 @@
   import { describeError } from '../ipc/errors';
   import { environments } from '../state/environments.svelte';
   import { workspace } from '../state/workspace.svelte';
+  import { t } from '../i18n/i18n.svelte';
+  import AuthTab from './builder/AuthTab.svelte';
+  import BodyPanel from './builder/BodyPanel.svelte';
+  import HeadersTab from './builder/HeadersTab.svelte';
+  import {
+    createDefaultAuthConfig,
+    createDefaultBodyState,
+    type AuthConfig,
+    type BodyState,
+    type KeyValueRow,
+  } from './builder/types';
   import ImplicitHeaders from './ImplicitHeaders.svelte';
   import ResponseViewer from './ResponseViewer.svelte';
   import SettingsTab from './SettingsTab.svelte';
+  import SignatureTab from './signature/SignatureTab.svelte';
+  import type { SignatureAttachment } from './signature/types';
   import {
     defaultImplicitHeaders,
     defaultRequestSettings,
@@ -19,11 +32,20 @@
   const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
   const DEFAULTS = defaultRequestSettings();
 
-  type RequestConfigTab = 'body' | 'implicitHeaders' | 'settings';
+  type RequestConfigTab =
+    | 'headers'
+    | 'body'
+    | 'auth'
+    | 'signature'
+    | 'implicitHeaders'
+    | 'settings';
 
   let method = $state<string>('GET');
   let url = $state<string>('');
-  let body = $state<string>('');
+  let userHeaders = $state<KeyValueRow[]>([]);
+  let bodyState = $state<BodyState>(createDefaultBodyState());
+  let auth = $state<AuthConfig>(createDefaultAuthConfig());
+  let signature = $state<SignatureAttachment>({ type: 'inherit' });
   let requestTab = $state<RequestConfigTab>('body');
   let implicitHeaders = $state<ImplicitHeaderRule[]>(defaultImplicitHeaders());
   let settings = $state<RequestSettings>(defaultRequestSettings());
@@ -119,12 +141,29 @@
 
   function buildHeaders(): Array<[string, string]> {
     const out: Array<[string, string]> = [];
+    for (const row of userHeaders) {
+      if (row.enabled && row.key.trim()) {
+        out.push([row.key.trim(), row.value]);
+      }
+    }
     for (const rule of implicitHeaders) {
       if (rule.mode === 'override' && rule.overrideValue.trim()) {
         out.push([rule.name, rule.overrideValue.trim()]);
       }
     }
     return out;
+  }
+
+  function serializeRequestBody(): string {
+    if (bodyState.activeType === 'json') return bodyState.content.json;
+    if (bodyState.activeType === 'raw') return bodyState.content.raw;
+    if (bodyState.activeType === 'urlencoded') {
+      return bodyState.content.urlencoded
+        .filter((row) => row.enabled && row.key.trim())
+        .map((row) => `${encodeURIComponent(row.key)}=${encodeURIComponent(row.value)}`)
+        .join('&');
+    }
+    return '';
   }
 
   async function send(e: SubmitEvent) {
@@ -137,7 +176,7 @@
       method,
       url: targetUrl,
       headers: buildHeaders(),
-      body: method === 'GET' || method === 'HEAD' ? '' : body,
+      body: method === 'GET' || method === 'HEAD' ? '' : serializeRequestBody(),
     };
     if (settings.followRedirects !== DEFAULTS.followRedirects) {
       req.followRedirects = settings.followRedirects;
@@ -205,10 +244,37 @@
         type="button"
         role="tab"
         class="req-tab"
+        aria-selected={requestTab === 'headers'}
+        onclick={() => (requestTab = 'headers')}
+      >
+        Headers
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="req-tab"
         aria-selected={requestTab === 'body'}
         onclick={() => (requestTab = 'body')}
       >
         Body
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="req-tab"
+        aria-selected={requestTab === 'auth'}
+        onclick={() => (requestTab = 'auth')}
+      >
+        Auth
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="req-tab"
+        aria-selected={requestTab === 'signature'}
+        onclick={() => (requestTab = 'signature')}
+      >
+        {t('signature.tabLabel')}
       </button>
       <button
         type="button"
@@ -230,22 +296,28 @@
       </button>
     </div>
 
-    {#if requestTab === 'body'}
+    {#if requestTab === 'headers'}
+      <HeadersTab headers={userHeaders} onChange={(next) => (userHeaders = next)} />
+    {:else if requestTab === 'body'}
       {#if method !== 'GET' && method !== 'HEAD'}
-        <label class="api-body-field">
-          <span class="meta">Request body</span>
-          <textarea
-            aria-label="Request body"
-            rows="4"
-            class="mono"
-            placeholder="Raw request body"
-            bind:value={body}
-            disabled={sending}
-          ></textarea>
-        </label>
+        <BodyPanel body={bodyState} onChange={(next) => (bodyState = next)} />
       {:else}
         <p class="meta">{method} requests do not send a request body.</p>
       {/if}
+    {:else if requestTab === 'auth'}
+      <AuthTab {auth} onChange={(next) => (auth = next)} />
+    {:else if requestTab === 'signature'}
+      <SignatureTab
+        attachment={signature}
+        onChange={(next) => (signature = next)}
+        {method}
+        {url}
+        headers={buildHeaders()}
+        bodyJson={bodyState.activeType === 'json' ? bodyState.content.json : null}
+        bodyRaw={bodyState.activeType === 'raw' ? bodyState.content.raw : null}
+        envName={environments.active || null}
+        disabled={sending}
+      />
     {:else if requestTab === 'implicitHeaders'}
       <ImplicitHeaders bind:headers={implicitHeaders} disabled={sending} />
     {:else}
@@ -317,9 +389,5 @@
   .req-tab[aria-selected='true'] {
     color: var(--fg);
     border-bottom-color: var(--accent);
-  }
-  .api-body-field textarea {
-    width: 100%;
-    resize: vertical;
   }
 </style>
