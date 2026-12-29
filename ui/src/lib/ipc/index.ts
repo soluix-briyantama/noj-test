@@ -195,6 +195,80 @@ export type JsonLenientNormalizeDto = {
   strippedComments: number;
   strippedTrailingCommas: number;
 };
+export type SignatureProfileSummaryDto = {
+  id: string;
+  name: string;
+  description: string;
+  algorithmKind: string;
+};
+export type SignatureProfilePageDto = {
+  items: SignatureProfileSummaryDto[];
+  nextCursor: string | null;
+};
+export type SignatureProfileDto = {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  description?: string | null;
+  spec: unknown;
+};
+export type SignatureProfileInputDto = {
+  id: string;
+  name: string;
+  description?: string | null;
+  spec: unknown;
+};
+export type SignatureSecretRefDto = {
+  name: string;
+  scope?: string | null;
+};
+export type SignatureKeyMetaDto = {
+  secretRef: SignatureSecretRefDto;
+  algorithm: string;
+  sha256FingerprintHex: string;
+};
+export type SignaturePreviewRequestDto = {
+  method: string;
+  url: string;
+  headers?: Array<[string, string]>;
+  bodyJson?: string | null;
+  bodyRaw?: string | null;
+  envName?: string | null;
+  variables?: Record<string, string>;
+  profileId?: string | null;
+  spec?: unknown | null;
+  utcMillis?: number | null;
+  confirmUnresolved?: boolean | null;
+};
+export type SignatureResolvedComponentDto = {
+  index: number;
+  label?: string | null;
+  rawValue: string;
+  transformedValue: string;
+};
+export type SignaturePreviewDto = {
+  components: SignatureResolvedComponentDto[];
+  signingString: string;
+  hashedBody?: string | null;
+  finalBody?: string | null;
+  signature: string;
+  placementsApplied: string[];
+};
+export type SignatureTemplateDto = {
+  id: string;
+  name: string;
+  description: string;
+  spec: unknown;
+};
+export type SelfTestVectorResultDto = {
+  id: string;
+  name: string;
+  standard: string;
+  passed: boolean;
+  expected: string;
+  actual: string;
+  error?: string | null;
+};
 export type ImportKind = 'side' | 'katalon' | 'selenium-py' | 'selenium-java';
 export type SeleniumCodeLanguage = 'python' | 'java';
 export type RunStartOpts = {
@@ -618,3 +692,38 @@ export const apiJsonCstSearch = (input: string, query: string) =>
   call<JsonCstSearchDto>('api_json_cst_search', { input, query });
 export const apiJsonLenientNormalize = (input: string) =>
   call<JsonLenientNormalizeDto>('api_json_lenient_normalize', { input });
+
+export const signatureProfileList = (
+  cursor?: string | null,
+  limit?: number | null,
+) =>
+  call<SignatureProfilePageDto>('signature_profile_list', {
+    cursor: cursor ?? null,
+    limit: limit ?? null,
+  });
+export const signatureProfileGet = (id: string) =>
+  call<SignatureProfileDto>('signature_profile_get', { id });
+export const signatureProfileCreate = (profile: SignatureProfileInputDto) =>
+  call<SignatureProfileDto>('signature_profile_create', { profile });
+export const signatureProfileUpdate = (profile: SignatureProfileInputDto) =>
+  call<SignatureProfileDto>('signature_profile_update', { profile });
+export const signatureProfileDelete = (id: string) =>
+  call<void>('signature_profile_delete', { id });
+export const signatureKeyImport = (
+  keyName: string,
+  pemText: string,
+  passphrase?: string | null,
+) =>
+  call<SignatureKeyMetaDto>('signature_key_import', {
+    keyName,
+    pemText,
+    passphrase: passphrase ?? null,
+  });
+export const signatureKeyDelete = (keyName: string) =>
+  call<void>('signature_key_delete', { keyName });
+export const signaturePreview = (request: SignaturePreviewRequestDto) =>
+  call<SignaturePreviewDto>('signature_preview', { request });
+export const signatureTemplateList = () =>
+  call<SignatureTemplateDto[]>('signature_template_list');
+export const signatureSelfTest = () =>
+  call<SelfTestVectorResultDto[]>('signature_self_test');

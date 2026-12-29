@@ -113,6 +113,16 @@
     "allow-api-json-cst-parse",
     "allow-api-json-cst-patch",
     "allow-api-json-cst-search",
-    "allow-api-json-lenient-normalize"
+    "allow-api-json-lenient-normalize",
+    "allow-signature-profile-list",
+    "allow-signature-profile-get",
+    "allow-signature-profile-create",
+    "allow-signature-profile-update",
+    "allow-signature-profile-delete",
+    "allow-signature-key-import",
+    "allow-signature-key-delete",
+    "allow-signature-preview",
+    "allow-signature-template-list",
+    "allow-signature-self-test"
   ]
 }

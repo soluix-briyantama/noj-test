@@ -34,6 +34,8 @@ pub mod secrets;
 pub mod secrets_backup;
 pub mod secrets_vault;
 pub mod session;
+pub mod signature_profiles;
+pub mod signature_secrets;
 pub mod spool;
 pub mod state_dir;
 pub mod suites;
@@ -115,6 +117,14 @@ pub use secrets_vault::{
 };
 pub use session::{
     Deps, HistoryStatus, OpenWorkspace, ProfileSave, ReadOnly, RunSnapshot, TestView, WorkspaceInfo,
+};
+pub use signature_profiles::{
+    SignatureProfilePage, SignatureProfileRepo, SignatureProfileSummary, SIGNATURES_DIR,
+    SIGNATURES_SUBDIR, SIGNATURE_PROFILE_SUFFIX,
+};
+pub use signature_secrets::{
+    delete_signature_private_key, import_signature_private_key, load_signature_private_key,
+    signature_secret_key, SignatureKeyMeta, SIG_SECRET_SCOPE,
 };
 pub use spool::{
     ResponseSpool, ResponseSpoolWriter, SpoolFinish, SpoolPage, SPOOL_THRESHOLD_BYTES,

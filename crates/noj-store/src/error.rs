@@ -51,6 +51,17 @@ pub enum StoreError {
     SecretStoreUnavailable { reason: String },
     #[error("refusing to write secret material to {path}: {reason}")]
     SecretLeakDetected { path: String, reason: String },
+    #[error("signature profile '{profile_id}' is in use by: {}", attached_to.join(", "))]
+    SignatureProfileInUse {
+        profile_id: String,
+        attached_to: Vec<String>,
+    },
+    #[error("signature profile already exists: {profile_id}")]
+    SignatureProfileConflict { profile_id: String },
+    #[error("signature profile not found: {profile_id}")]
+    SignatureProfileNotFound { profile_id: String },
+    #[error("signature key error: {0}")]
+    SignatureKeyError(#[from] noj_core::api::signing::KeyParseError),
 }
 
 impl From<noj_core::SecretError> for StoreError {
@@ -102,6 +113,10 @@ impl StoreError {
             Self::CircularCall { .. } => ErrorCode::CircularCall,
             Self::SecretStoreUnavailable { .. } => ErrorCode::SecretStoreUnavailable,
             Self::SecretLeakDetected { .. } => ErrorCode::InvalidArgument,
+            Self::SignatureProfileInUse { .. } => ErrorCode::InvalidArgument,
+            Self::SignatureProfileConflict { .. } => ErrorCode::InvalidArgument,
+            Self::SignatureProfileNotFound { .. } => ErrorCode::InvalidArgument,
+            Self::SignatureKeyError(_) => ErrorCode::InvalidArgument,
         }
     }
 }

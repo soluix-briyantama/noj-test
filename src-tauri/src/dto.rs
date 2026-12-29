@@ -137,6 +137,13 @@ impl From<StoreError> for IpcError {
     fn from(e: StoreError) -> Self {
         let details = match &e {
             StoreError::CircularCall { cycle, .. } => Some(serde_json::json!({ "cycle": cycle })),
+            StoreError::SignatureProfileInUse {
+                profile_id,
+                attached_to,
+            } => Some(serde_json::json!({
+                "profileId": profile_id,
+                "attachedTo": attached_to,
+            })),
             _ => None,
         };
         let mut err = Self::new(e.code(), e.to_string());
@@ -1592,4 +1599,155 @@ pub struct JsonLenientNormalizeDto {
     pub normalized: String,
     pub stripped_comments: usize,
     pub stripped_trailing_commas: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureProfileSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub algorithm_kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureProfilePageDto {
+    pub items: Vec<SignatureProfileSummaryDto>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureProfileDto {
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
+    #[ts(type = "unknown")]
+    pub spec: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureProfileInputDto {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub description: Option<String>,
+    #[ts(type = "unknown")]
+    pub spec: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureSecretRefDto {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureKeyMetaDto {
+    pub secret_ref: SignatureSecretRefDto,
+    pub algorithm: String,
+    pub sha256_fingerprint_hex: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignaturePreviewRequestDto {
+    pub method: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub body_json: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub body_raw: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub env_name: Option<String>,
+    #[serde(default)]
+    pub variables: BTreeMap<String, String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional, type = "unknown | null")]
+    pub spec: Option<serde_json::Value>,
+    #[serde(default)]
+    #[ts(optional, type = "number | null")]
+    pub utc_millis: Option<i64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirm_unresolved: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureResolvedComponentDto {
+    pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
+    pub raw_value: String,
+    pub transformed_value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignaturePreviewDto {
+    pub components: Vec<SignatureResolvedComponentDto>,
+    pub signing_string: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hashed_body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub final_body: Option<String>,
+    pub signature: String,
+    pub placements_applied: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureTemplateDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    #[ts(type = "unknown")]
+    pub spec: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SelfTestVectorResultDto {
+    pub id: String,
+    pub name: String,
+    pub standard: String,
+    pub passed: bool,
+    pub expected: String,
+    pub actual: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
 }

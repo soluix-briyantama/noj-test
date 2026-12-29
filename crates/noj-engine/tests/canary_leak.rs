@@ -123,6 +123,7 @@ async fn run_canary_scenario(
         request: req,
         scope,
         auth_resolved: auth,
+        signature_resolved: None,
         secret_values,
         confirm_unresolved: false,
         dyn_seed: 42,
