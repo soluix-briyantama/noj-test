@@ -1,4 +1,5 @@
 //! Run engine: steps, plans and run state, driven through the driver port.
+pub mod api;
 mod assertions;
 mod control;
 mod ctx;

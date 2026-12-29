@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-modules-set"
+description = "Enables the app_modules_set command without any pre-configured scope."
+commands.allow = ["app_modules_set"]
+
+[[permission]]
+identifier = "deny-app-modules-set"
+description = "Denies the app_modules_set command without any pre-configured scope."
+commands.deny = ["app_modules_set"]

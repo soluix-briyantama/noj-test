@@ -2,8 +2,8 @@
 use std::collections::BTreeMap;
 
 use noj_core::{
-    ActionKind, Applied, EditCommand, ErrorCode, Geolocation, IssueCode, Param, Profile,
-    ProfileIssue, Step, StepResult, StepWhen, TestHeader, ValidationIssue, Viewport,
+    ActionKind, ActiveModules, Applied, EditCommand, ErrorCode, Geolocation, IssueCode, Param,
+    Profile, ProfileIssue, Step, StepResult, StepWhen, TestHeader, ValidationIssue, Viewport,
 };
 use noj_driver::detect::{DetectedBrowser, Detection};
 use noj_store::{
@@ -1304,4 +1304,84 @@ pub struct ZipPreviewDto {
 pub struct ZipImportSummaryDto {
     pub written: Vec<String>,
     pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ModulesStateDto {
+    pub installed: ActiveModules,
+    pub effective: ActiveModules,
+    pub override_modules: Option<ActiveModules>,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FileFilterDto {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ApiSendRequestDto {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub follow_redirects: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub verify_tls: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub connect_timeout_ms: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub read_timeout_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum ApiSendEventDto {
+    Started {
+        send_id: String,
+    },
+    RequestSent {
+        is_exact_wire: bool,
+        limitation_label: Option<String>,
+        header_text: String,
+        body_preview: String,
+        body_truncated: bool,
+    },
+    ResponseHead {
+        status: u16,
+        reason: String,
+        http_version: String,
+        headers: Vec<(String, String)>,
+        header_wire_bytes: u64,
+    },
+    ResponseChunk {
+        bytes_len: u64,
+        preview_utf8: String,
+    },
+    Finished {
+        status: u16,
+        wire_body_bytes: u64,
+        decoded_body_bytes: u64,
+        elapsed_ms: u64,
+    },
+    Cancelled,
+    Failed {
+        message: String,
+    },
 }

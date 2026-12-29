@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-clipboard-write"
+description = "Enables the host_clipboard_write command without any pre-configured scope."
+commands.allow = ["host_clipboard_write"]
+
+[[permission]]
+identifier = "deny-host-clipboard-write"
+description = "Denies the host_clipboard_write command without any pre-configured scope."
+commands.deny = ["host_clipboard_write"]

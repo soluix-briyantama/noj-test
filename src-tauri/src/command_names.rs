@@ -69,4 +69,12 @@ pub const COMMANDS: &[&str] = &[
     "workspace_import_zip",
     "workspace_trust_status",
     "workspace_trust_accept",
+    "app_modules_get",
+    "app_modules_set",
+    "api_send_start",
+    "api_send_cancel",
+    "host_pick_file",
+    "host_save_file",
+    "host_clipboard_write",
+    "host_reveal_in_folder",
 ];

@@ -3,6 +3,11 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ActionKind } from './generated/ActionKind';
+import type { ActiveModules } from './generated/ActiveModules';
+import type { ApiSendEventDto } from './generated/ApiSendEventDto';
+import type { ApiSendRequestDto } from './generated/ApiSendRequestDto';
+import type { FileFilterDto } from './generated/FileFilterDto';
+import type { ModulesStateDto } from './generated/ModulesStateDto';
 import type { EditCommand } from './generated/EditCommand';
 import type { EditResultDto } from './generated/EditResultDto';
 import type { ErrorCode } from './generated/ErrorCode';
@@ -98,6 +103,11 @@ export type RunStartOpts = {
 
 export type {
   ActionKind,
+  ActiveModules,
+  ApiSendEventDto,
+  ApiSendRequestDto,
+  FileFilterDto,
+  ModulesStateDto,
   BrowserDetectionDto,
   DetectedBrowserDto,
   ProfileDto,
@@ -340,3 +350,29 @@ export const workspaceImportZip = (zipPath: string, overwrite: Record<string, bo
   call<ZipImportSummaryDto>('workspace_import_zip', { zipPath, overwrite });
 export const workspaceTrustStatus = () => call<WorkspaceTrustDto>('workspace_trust_status');
 export const workspaceTrustAccept = () => call<WorkspaceTrustDto>('workspace_trust_accept');
+
+export const appModulesGet = () => call<ModulesStateDto>('app_modules_get');
+export const appModulesSet = (modules: ActiveModules | null) =>
+  call<ModulesStateDto>('app_modules_set', { modules });
+export const apiSendStart = (
+  req: ApiSendRequestDto,
+  onEvent: (e: ApiSendEventDto) => void,
+) => {
+  const channel = new Channel<ApiSendEventDto>();
+  channel.onmessage = onEvent;
+  return call<string>('api_send_start', { req, onEvent: channel });
+};
+export const apiSendCancel = (sendId: string) =>
+  call<boolean>('api_send_cancel', { sendId });
+export const hostPickFile = (
+  title?: string,
+  filters?: FileFilterDto[],
+) => call<string | null>('host_pick_file', { title: title ?? null, filters: filters ?? null });
+export const hostSaveFile = (
+  defaultName?: string,
+  filters?: FileFilterDto[],
+) => call<string | null>('host_save_file', { defaultName: defaultName ?? null, filters: filters ?? null });
+export const hostClipboardWrite = (text: string) =>
+  call<void>('host_clipboard_write', { text });
+export const hostRevealInFolder = (relPath: string) =>
+  call<void>('host_reveal_in_folder', { relPath });

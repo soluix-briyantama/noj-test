@@ -8,6 +8,31 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Opaque carrier of unknown keys; preserved after the known keys.
 pub type Extra = Map<String, serde_json::Value>;
 
+/// Enabled Nodra - NOJ Test modules (Option A modular install / user override, E18-S02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ActiveModules {
+    pub web: bool,
+    pub api: bool,
+}
+
+impl Default for ActiveModules {
+    fn default() -> Self {
+        Self {
+            web: true,
+            api: true,
+        }
+    }
+}
+
+impl ActiveModules {
+    /// At least one module must remain enabled.
+    pub fn is_valid(self) -> bool {
+        self.web || self.api
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {

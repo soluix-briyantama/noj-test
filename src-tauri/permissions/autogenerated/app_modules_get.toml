@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-modules-get"
+description = "Enables the app_modules_get command without any pre-configured scope."
+commands.allow = ["app_modules_get"]
+
+[[permission]]
+identifier = "deny-app-modules-get"
+description = "Denies the app_modules_get command without any pre-configured scope."
+commands.deny = ["app_modules_get"]

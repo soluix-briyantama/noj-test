@@ -16,6 +16,7 @@ tauri = { version = "2", features = [] }
 noj-core = { path = "../crates/noj-core", features = ["ts"] }
 noj-engine = { path = "../crates/noj-engine", features = ["scripting"] }
 noj-driver = { path = "../crates/noj-driver", features = ["webdriver"] }
+noj-http = { path = "../crates/noj-http" }
 noj-store = { path = "../crates/noj-store" }
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"

@@ -40,6 +40,21 @@ fn build_cli() -> Command {
         .about("Headless NOJ Test CLI runner")
         .subcommand_required(true)
         .arg_required_else_help(true)
+        .arg(
+            Arg::new("allow-all-modules")
+                .long("allow-all-modules")
+                .global(true)
+                .action(ArgAction::SetTrue)
+                .help("Allow running commands for modules disabled in modules.json"),
+        )
+        .arg(
+            Arg::new("module")
+                .long("module")
+                .global(true)
+                .value_name("MODULE")
+                .value_parser(["web", "api"])
+                .help("Explicitly allow running a specific module (web or api)"),
+        )
         .subcommand(
             Command::new("run")
                 .about("Run a test, suite, or tag selection")
@@ -1023,6 +1038,37 @@ async fn cmd_run(matches: &clap::ArgMatches) -> u8 {
     }
 }
 
+fn modules_manifest_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("NOJ_MODULES_DIR") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+fn check_web_module_enabled(matches: &clap::ArgMatches) -> Result<(), u8> {
+    if matches.get_flag("allow-all-modules") {
+        return Ok(());
+    }
+    if matches.get_one::<String>("module").map(String::as_str) == Some("web") {
+        return Ok(());
+    }
+    let dir = modules_manifest_dir();
+    let installed =
+        noj_store::app_settings::resolve_installed_modules(&StdFileSystem, dir.as_deref());
+    if !installed.web {
+        eprintln!(
+            "NOJ Web Test module is disabled in modules.json. Re-run with --allow-all-modules or --module web, or re-enable Web in Settings."
+        );
+        return Err(2);
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let matches = match build_cli().try_get_matches() {
@@ -1036,15 +1082,24 @@ async fn main() -> ExitCode {
     };
 
     let code = match matches.subcommand() {
-        Some(("list", sub)) => match sub.get_one::<String>("workspace") {
-            Some(ws) => cmd_list(ws),
-            None => 2,
+        Some(("list", sub)) => match check_web_module_enabled(&matches) {
+            Err(code) => code,
+            Ok(()) => match sub.get_one::<String>("workspace") {
+                Some(ws) => cmd_list(ws),
+                None => 2,
+            },
         },
-        Some(("validate", sub)) => match sub.get_one::<String>("workspace") {
-            Some(ws) => cmd_validate(ws),
-            None => 2,
+        Some(("validate", sub)) => match check_web_module_enabled(&matches) {
+            Err(code) => code,
+            Ok(()) => match sub.get_one::<String>("workspace") {
+                Some(ws) => cmd_validate(ws),
+                None => 2,
+            },
         },
-        Some(("run", sub)) => cmd_run(sub).await,
+        Some(("run", sub)) => match check_web_module_enabled(&matches) {
+            Err(code) => code,
+            Ok(()) => cmd_run(sub).await,
+        },
         _ => 2,
     };
 
