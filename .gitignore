@@ -12,3 +12,4 @@ fixtures/workspaces/bcaf-uat/data/uat.csv
 ui/.vitest/
 .opendesign/
 assets/
+.archify/
