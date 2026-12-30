@@ -131,6 +131,16 @@ pub(crate) fn slugify_name(name: &str) -> String {
     }
 }
 
+pub(crate) fn unquote(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2
+        && ((t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')))
+    {
+        return t[1..t.len() - 1].to_owned();
+    }
+    t.to_owned()
+}
+
 pub(crate) fn is_secret_like_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     ["pass", "pwd", "secret", "token", "key", "pin"]

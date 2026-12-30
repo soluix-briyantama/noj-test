@@ -139,7 +139,7 @@ impl Masker {
         self.mask_opt(&mut ev.page_title);
         self.mask_opt(&mut ev.dom_snippet);
         // Cut only after masking, so a secret on the boundary cannot leak in part.
-        // ponytail: drivers cap at 200000; a partial secret needs masking to shrink >198000 chars.
+        // ponytail: drivers cap at 200000; a partial secret needs masking to shrink >198000 chars; raise driver string cap or stream chunks if tests assert >198k-char bodies with secrets
         if let Some(s) = ev.dom_snippet.as_mut() {
             if let Some((cut, _)) = s.char_indices().nth(DOM_SNIPPET_MAX) {
                 s.truncate(cut);

@@ -288,5 +288,6 @@ export function toInlineAttachment(spec: SignatureProfileSpec): SignatureAttachm
 }
 
 export function cloneSignatureSpec(spec: SignatureProfileSpec): SignatureProfileSpec {
+  // Kept over structuredClone: callers (e.g. SignatureTemplateGallery) pass Svelte 5 $state proxies, which throw DataCloneError under structuredClone.
   return JSON.parse(JSON.stringify(spec)) as SignatureProfileSpec;
 }

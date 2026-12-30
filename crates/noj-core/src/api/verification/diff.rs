@@ -193,8 +193,7 @@ pub fn compute_char_diff(expected: &str, actual: &str) -> CharDiff {
     } else if mid_b.is_empty() {
         push_span(&mut spans, DiffSpanKind::Removed, mid_a.iter().collect());
     } else if mid_a.len() <= MAX_FINE_DIFF_CHARS && mid_b.len() <= MAX_FINE_DIFF_CHARS {
-        // ponytail: bounded Myers edit distance (512) and 8,192-char cap; falls back to coarse
-        // middle diff if exceeded so huge payloads never stall the UI thread.
+        // ponytail: bounded Myers edit distance (512) and 8,192-char cap; falls back to coarse middle diff, raise or stream-diff if users inspect >8 KiB signing strings
         if let Some(edits) = myers_diff_chars(mid_a, mid_b) {
             for (kind, ch) in edits {
                 push_char_span(&mut spans, kind, ch);

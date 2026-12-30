@@ -686,7 +686,7 @@ impl BrowserDriver for WebDriverDriver {
     }
 
     async fn wait_network_idle(&self, cx: &CallCtx, quiet: Duration) -> Result<(), DriverError> {
-        // ponytail: W3C WebDriver lacks CDP Network event streams; wait `quiet` capped by `cx.deadline`.
+        // ponytail: W3C WebDriver lacks CDP Network event streams; wait `quiet` capped by `cx.deadline`; switch to WebDriver BiDi network events when BiDi driver support lands
         let wait = quiet.min(cx.deadline);
         tokio::select! {
             () = cx.cancel.cancelled() => Err(DriverError::Cancelled),

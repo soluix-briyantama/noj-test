@@ -10,9 +10,7 @@ pub mod app_settings;
 pub mod archive;
 pub mod atomic;
 pub mod auth_persistence;
-pub mod backup;
 pub mod baselines;
-pub mod batch;
 pub mod clock;
 pub mod data;
 pub mod data_location;
@@ -23,7 +21,6 @@ pub mod error;
 pub mod fs;
 pub mod history;
 pub mod ids;
-pub mod lock;
 pub mod manifest;
 pub mod path;
 pub mod purge;
@@ -45,9 +42,7 @@ pub mod watch;
 pub mod xlsx;
 pub mod yaml;
 
-pub use api_db::{
-    open_workspace_db, reset_workspace_db, with_wal_retry, workspace_db_path, WORKSPACE_DB_FILE,
-};
+pub use api_db::{open_workspace_db, with_wal_retry, workspace_db_path, WORKSPACE_DB_FILE};
 pub use api_drafts::{ApiDraftRecord, ApiDraftStore};
 pub use api_env_store::{save_environment_initial_only, ApiEnvCurrentStore};
 pub use api_history::{
@@ -70,12 +65,7 @@ pub use archive::{
 };
 pub use atomic::{atomic_write, clean_stale_temps, TEMP_SUFFIX};
 pub use auth_persistence::{delete_auth_secrets, load_auth_secrets, save_auth_secrets};
-pub use backup::{
-    backup_workspace, run_forward_migrations, MigrationOutcome, MigrationRegistry, SchemaMigration,
-    BACKUPS_DIR,
-};
 pub use baselines::{delete_baseline, list_baselines, read_baseline, save_baseline, BASELINES_DIR};
-pub use batch::{AtomicBatchWriter, BatchOp};
 pub use clock::SystemClock;
 pub use data::load_data_file;
 pub use data_location::{
@@ -97,7 +87,6 @@ pub use history::{
     RunTestRow, SqliteHistoryStore, SuiteRecorder, DEFAULT_KEEP_RUNS,
 };
 pub use ids::{new_run_id, new_test_id, new_workspace_id};
-pub use lock::{WorkspaceWriteLock, DEFAULT_LOCK_TTL, WORKSPACE_LOCK_FILE};
 pub use manifest::{create_layout, read_manifest, ManifestLoad, LAYOUT_DIRS, MANIFEST_FILE};
 pub use path::{normalize_workspace_rel_path, WorkspacePath, WorkspaceRoot};
 pub use purge::{purge_all_local_data, PurgeSummary};
@@ -105,12 +94,10 @@ pub use recent::{RecentEntry, RecentWorkspaces, MAX_RECENT_WORKSPACES};
 pub use registry::{hash_bytes, FileRegistry};
 pub use reports::{export_report, render_report, ReportFormat};
 pub use secrets::{
-    auth_secret_key, ChainSecretStore, EnvSecretStore, KeyringSecretStore, MemorySecretStore,
-    KEYRING_INLINE_LIMIT,
+    ChainSecretStore, EnvSecretStore, KeyringSecretStore, MemorySecretStore, KEYRING_INLINE_LIMIT,
 };
 pub use secrets_backup::{
-    export_encrypted_backup, export_encrypted_backup_with_iterations, import_encrypted_backup,
-    SECRET_BACKUP_FORMAT, SECRET_BACKUP_VERSION,
+    export_encrypted_backup, import_encrypted_backup, SECRET_BACKUP_FORMAT, SECRET_BACKUP_VERSION,
 };
 pub use secrets_vault::{
     PassphraseVaultStore, DEFAULT_PBKDF2_ITERATIONS, VAULT_FILE_NAME, VAULT_KDF, VAULT_VERSION,
@@ -124,7 +111,7 @@ pub use signature_profiles::{
 };
 pub use signature_secrets::{
     delete_signature_private_key, import_signature_private_key, load_signature_private_key,
-    signature_secret_key, SignatureKeyMeta, SIG_SECRET_SCOPE,
+    SignatureKeyMeta, SIG_SECRET_SCOPE,
 };
 pub use spool::{
     ResponseSpool, ResponseSpoolWriter, SpoolFinish, SpoolPage, SPOOL_THRESHOLD_BYTES,

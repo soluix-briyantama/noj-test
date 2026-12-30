@@ -41,8 +41,7 @@ pub fn export_encrypted_backup(
     export_encrypted_backup_with_iterations(entries, passphrase, DEFAULT_PBKDF2_ITERATIONS)
 }
 
-/// Exports `entries` with an explicit PBKDF2 iteration count (for fast unit tests).
-pub fn export_encrypted_backup_with_iterations(
+fn export_encrypted_backup_with_iterations(
     entries: &BTreeMap<String, String>,
     passphrase: &str,
     iterations: u32,

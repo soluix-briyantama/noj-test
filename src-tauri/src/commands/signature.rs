@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use noj_core::api::schema::{ApiRequestFile, KeyValueRow, RequestBodySpec};
@@ -32,7 +32,7 @@ use noj_engine::api::verification::{
 };
 use noj_store::{
     delete_signature_private_key, import_signature_private_key, open_workspace_db, ApiHistoryStore,
-    SignatureProfileRepo, WorkspaceRoot, SIG_SECRET_SCOPE,
+    SignatureProfileRepo, SIG_SECRET_SCOPE,
 };
 use tauri::ipc::Channel;
 use tauri::State;
@@ -46,7 +46,7 @@ use crate::dto::{
     SignatureResolvedComponentDto, SignatureSecretRefDto, SignatureTemplateDto,
     SignatureVerifyRequestDto, VariationDimensionDocDto, VerificationReportDto,
 };
-use crate::state::AppState;
+use crate::state::{blocking, current_workspace_id, current_workspace_root, lock, AppState};
 
 const DEFAULT_PROFILE_LIST_LIMIT: u32 = 50;
 const MAX_PROFILE_LIST_LIMIT: u32 = 500;
@@ -83,41 +83,6 @@ sH/X1BzFc8lDvoF3Nf5ZRzGeTJ14nooFcZxWJ0/8VJvN4vCzrzlNEpP2/aNESq1s
 DQ961mK3ZUEXpnEc3aI93ETJ1xIHLEctGdche7P+TJF3YehdkZqBxyeUa90TPvGd
 yUmov305tM+XPwpl0M8KvvoQ
 -----END PRIVATE KEY-----";
-
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
-) -> Result<T, IpcError> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))?
-}
-
-fn lock<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>, IpcError> {
-    m.lock()
-        .map_err(|_| IpcError::new(ErrorCode::Internal, "state lock poisoned"))
-}
-
-fn current_workspace_root(
-    current: &Mutex<Option<noj_store::OpenWorkspace>>,
-) -> Result<WorkspaceRoot, IpcError> {
-    let guard = lock(current)?;
-    let ws = guard
-        .as_ref()
-        .ok_or_else(|| IpcError::new(ErrorCode::NoOpenWorkspace, "no workspace is open"))?;
-    Ok(WorkspaceRoot::open(std::path::Path::new(&ws.info().root))?)
-}
-
-fn current_workspace_id(
-    current: &Mutex<Option<noj_store::OpenWorkspace>>,
-) -> Result<WorkspaceId, IpcError> {
-    let guard = lock(current)?;
-    let ws = guard
-        .as_ref()
-        .ok_or_else(|| IpcError::new(ErrorCode::NoOpenWorkspace, "no workspace is open"))?;
-    ws.info()
-        .id
-        .ok_or_else(|| IpcError::new(ErrorCode::InvalidArgument, "workspace has no id"))
-}
 
 fn now_utc_millis() -> i64 {
     SystemTime::now()
@@ -279,10 +244,10 @@ pub async fn signature_profile_get(
     .await
 }
 
-#[tauri::command]
-pub async fn signature_profile_create(
+async fn save_signature_profile(
     state: State<'_, AppState>,
     profile: SignatureProfileInputDto,
+    is_create: bool,
 ) -> Result<SignatureProfileDto, IpcError> {
     let current = Arc::clone(&state.current);
     let fs = Arc::clone(&state.deps.fs);
@@ -294,10 +259,22 @@ pub async fn signature_profile_create(
         let mut file = SignatureProfileFile::new(profile.id, profile.name, spec);
         file.description = profile.description;
         let root = current_workspace_root(&current)?;
-        let created = SignatureProfileRepo::create_profile(fs.as_ref(), &root, &file)?;
-        map_profile_to_dto(created)
+        let saved = if is_create {
+            SignatureProfileRepo::create_profile(fs.as_ref(), &root, &file)?
+        } else {
+            SignatureProfileRepo::update_profile(fs.as_ref(), &root, &file)?
+        };
+        map_profile_to_dto(saved)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn signature_profile_create(
+    state: State<'_, AppState>,
+    profile: SignatureProfileInputDto,
+) -> Result<SignatureProfileDto, IpcError> {
+    save_signature_profile(state, profile, true).await
 }
 
 #[tauri::command]
@@ -305,20 +282,7 @@ pub async fn signature_profile_update(
     state: State<'_, AppState>,
     profile: SignatureProfileInputDto,
 ) -> Result<SignatureProfileDto, IpcError> {
-    let current = Arc::clone(&state.current);
-    let fs = Arc::clone(&state.deps.fs);
-    blocking(move || {
-        let spec = parse_spec_value(profile.spec)?;
-        if let Err(issues) = validate_signature_profile(&spec) {
-            return Err(validation_issues_error(issues));
-        }
-        let mut file = SignatureProfileFile::new(profile.id, profile.name, spec);
-        file.description = profile.description;
-        let root = current_workspace_root(&current)?;
-        let updated = SignatureProfileRepo::update_profile(fs.as_ref(), &root, &file)?;
-        map_profile_to_dto(updated)
-    })
-    .await
+    save_signature_profile(state, profile, false).await
 }
 
 #[tauri::command]
@@ -406,13 +370,7 @@ pub async fn signature_preview(
             }
         }
 
-        let mut req_file = ApiRequestFile::new("preview", "preview", request.method, request.url);
-        req_file.headers = request
-            .headers
-            .into_iter()
-            .map(|(key, value)| KeyValueRow::new(key, value))
-            .collect();
-        req_file.body = if let Some(raw) = request.body_json {
+        let body = if let Some(raw) = request.body_json {
             RequestBodySpec::Json { raw }
         } else if let Some(content) = request.body_raw {
             RequestBodySpec::Raw {
@@ -423,63 +381,20 @@ pub async fn signature_preview(
             RequestBodySpec::None
         };
 
-        let mut scope = ApiVarScope {
-            local: request.variables,
-            ..ApiVarScope::default()
-        };
-        let mut secret_values = BTreeMap::new();
-
-        // Populate environment variables/secrets and referenced signing secret if a workspace is open.
-        if let Ok(guard) = lock(&current) {
-            if let Some(ws) = guard.as_ref() {
-                let ws_id = ws.info().id;
-                if let Some(env_name) = &request.env_name {
-                    if let Ok(env_file) = ws.read_environment(env_name) {
-                        scope.env_initial = env_file.variables;
-                        if let Some(id) = &ws_id {
-                            for secret_name in env_file.secrets {
-                                if let Ok(Some(sec)) = secrets.get(id, env_name, &secret_name) {
-                                    scope
-                                        .env_secrets
-                                        .insert(secret_name, sec.expose().to_owned());
-                                }
-                            }
-                        }
-                    }
-                }
-                if let (Some(id), Some(s)) = (ws_id, &spec) {
-                    let alg_secret_ref = match &s.algorithm {
-                        SignatureAlgorithm::Hmac { secret_ref, .. } => Some(secret_ref),
-                        SignatureAlgorithm::RsaPkcs1v15 {
-                            private_key_ref, ..
-                        } => Some(private_key_ref),
-                        SignatureAlgorithm::Custom { secret_ref, .. } => secret_ref.as_ref(),
-                    };
-                    if let Some(sr) = alg_secret_ref {
-                        if let Some(val) = lookup_signing_secret(
-                            secrets.as_ref(),
-                            &id,
-                            sr.scope.as_deref(),
-                            request.env_name.as_deref(),
-                            &sr.name,
-                        ) {
-                            secret_values.insert(sr.name.clone(), val);
-                        }
-                    }
-                }
-            }
-        }
-
         let utc_millis = request.utc_millis.unwrap_or_else(now_utc_millis);
-        let input = FullSendInput {
-            request: req_file,
-            scope,
-            auth_resolved: AuthConfig::None,
-            signature_resolved: spec,
-            secret_values,
-            confirm_unresolved: request.confirm_unresolved.unwrap_or(true),
-            dyn_seed: 1,
-        };
+        let input = build_signature_send_input(
+            &current,
+            secrets.as_ref(),
+            "preview",
+            request.method,
+            request.url,
+            request.headers,
+            body,
+            request.variables,
+            request.env_name.as_deref(),
+            spec,
+            request.confirm_unresolved.unwrap_or(true),
+        );
 
         let report = SignatureService::preview(&input, utc_millis).map_err(map_pipeline_error)?;
         Ok(map_preview_to_dto(report))
@@ -895,31 +810,30 @@ pub(crate) fn run_self_test_vectors() -> Vec<SelfTestVectorResultDto> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_verification_send_input(
+fn build_signature_send_input(
     current: &Mutex<Option<noj_store::OpenWorkspace>>,
     secrets: &dyn SecretStore,
+    label: &str,
     method: String,
     url: String,
     headers: Vec<(String, String)>,
-    body: String,
+    body: RequestBodySpec,
+    local_vars: BTreeMap<String, String>,
     env_name: Option<&str>,
-    spec: SignatureProfileSpec,
+    spec: Option<SignatureProfileSpec>,
+    confirm_unresolved: bool,
 ) -> FullSendInput {
-    let mut req_file = ApiRequestFile::new("verify", "verify", method, url);
+    let mut req_file = ApiRequestFile::new(label, label, method, url);
     req_file.headers = headers
         .into_iter()
         .map(|(key, value)| KeyValueRow::new(key, value))
         .collect();
-    req_file.body = if body.is_empty() {
-        RequestBodySpec::None
-    } else {
-        RequestBodySpec::Raw {
-            content: body,
-            content_type: None,
-        }
-    };
+    req_file.body = body;
 
-    let mut scope = ApiVarScope::default();
+    let mut scope = ApiVarScope {
+        local: local_vars,
+        ..ApiVarScope::default()
+    };
     let mut secret_values = BTreeMap::new();
 
     if let Ok(guard) = lock(current) {
@@ -939,8 +853,8 @@ fn build_verification_send_input(
                     }
                 }
             }
-            if let Some(id) = ws_id {
-                let alg_secret_ref = match &spec.algorithm {
+            if let (Some(id), Some(s)) = (ws_id, &spec) {
+                let alg_secret_ref = match &s.algorithm {
                     SignatureAlgorithm::Hmac { secret_ref, .. } => Some(secret_ref),
                     SignatureAlgorithm::RsaPkcs1v15 {
                         private_key_ref, ..
@@ -962,11 +876,45 @@ fn build_verification_send_input(
         request: req_file,
         scope,
         auth_resolved: AuthConfig::None,
-        signature_resolved: Some(spec),
+        signature_resolved: spec,
         secret_values,
-        confirm_unresolved: true,
+        confirm_unresolved,
         dyn_seed: 1,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_verification_send_input(
+    current: &Mutex<Option<noj_store::OpenWorkspace>>,
+    secrets: &dyn SecretStore,
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: String,
+    env_name: Option<&str>,
+    spec: SignatureProfileSpec,
+) -> FullSendInput {
+    let body = if body.is_empty() {
+        RequestBodySpec::None
+    } else {
+        RequestBodySpec::Raw {
+            content: body,
+            content_type: None,
+        }
+    };
+    build_signature_send_input(
+        current,
+        secrets,
+        "verify",
+        method,
+        url,
+        headers,
+        body,
+        BTreeMap::new(),
+        env_name,
+        Some(spec),
+        true,
+    )
 }
 
 fn map_verification_report_to_dto(

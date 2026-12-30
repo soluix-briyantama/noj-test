@@ -203,7 +203,7 @@ pub enum StepWhen {
     },
 }
 
-// ponytail: an unquoted 007 loads as 7 (YAML 1.2 int); quote it
+// ponytail: an unquoted 007 loads as 7 (YAML 1.2 int); quote it, switch to YAML 1.1 or custom scalar tag only if users report unquoted numeric IDs
 fn de_scalar_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     use serde::de::Error;
     match Option::<serde_json::Value>::deserialize(d)? {

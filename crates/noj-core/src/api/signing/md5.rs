@@ -152,13 +152,10 @@ pub fn hmac_md5(key: &[u8], message: &[u8]) -> [u8; 16] {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::api::signing::transforms::hex_encode;
 
     fn to_hex(bytes: &[u8]) -> String {
-        let mut s = String::with_capacity(bytes.len() * 2);
-        for &b in bytes {
-            s.push_str(&format!("{b:02x}"));
-        }
-        s
+        hex_encode(bytes, false)
     }
 
     #[test]

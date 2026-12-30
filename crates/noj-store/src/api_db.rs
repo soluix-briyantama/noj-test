@@ -1,4 +1,4 @@
-//! Direct workspace SQLite helpers: WAL setup, migration apply, reset flow, and busy retry.
+//! Direct workspace SQLite helpers: WAL setup, migration apply, and busy retry.
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
@@ -46,24 +46,6 @@ fn open_workspace_db_inner(db_path: &std::path::Path) -> Result<Connection, Stor
         .map_err(map_sqlite)?;
     migrations::apply(&mut conn, MIGRATIONS)?;
     Ok(conn)
-}
-
-/// Removes a corrupt or stale workspace database together with its `-wal` and `-shm` sidecars
-/// and recreates a fresh migrated database.
-pub fn reset_workspace_db(root: &WorkspaceRoot) -> Result<Connection, StoreError> {
-    ensure_state_dir(&StdFileSystem, root)?;
-    let db_path = workspace_db_path(root)?;
-    for suffix in ["", "-wal", "-shm"] {
-        let mut os = db_path.as_os_str().to_os_string();
-        os.push(suffix);
-        let p = PathBuf::from(os);
-        match std::fs::remove_file(&p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(StoreError::io(&p, e)),
-        }
-    }
-    open_workspace_db(root)
 }
 
 /// Retries `SQLITE_BUSY` / `SQLITE_LOCKED` with short exponential backoff (up to 5 attempts).
@@ -127,28 +109,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 3);
-    }
-
-    #[test]
-    fn reset_replaces_corrupt_db_and_sidecars() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = WorkspaceRoot::open(dir.path()).unwrap();
-        let state = ensure_state_dir(&StdFileSystem, &root).unwrap();
-        let db = state.join(WORKSPACE_DB_FILE);
-        std::fs::write(&db, b"not a valid sqlite file").unwrap();
-        std::fs::write(state.join("noj-test.db-wal"), b"garbage-wal").unwrap();
-        std::fs::write(state.join("noj-test.db-shm"), b"garbage-shm").unwrap();
-
-        assert!(matches!(
-            open_workspace_db(&root),
-            Err(StoreError::Corrupt { .. })
-        ));
-
-        let conn = reset_workspace_db(&root).unwrap();
-        let version: u32 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-        assert_eq!(version, 10);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Deterministic timestamp formatting and nonce generation for signing (`#840`).
 
 use crate::api::signing::model::{NonceConfig, NonceFormat, TimestampConfig, TimestampFormat};
+use crate::api::signing::transforms::hex_encode;
 use crate::api::vars::format_offset_millis;
 use crate::ports::Clock;
 use crate::time::format_utc_millis;
@@ -62,19 +63,13 @@ pub fn generate_nonce(utc_millis: i64, seed: u64, cfg: &NonceConfig) -> String {
         }
         NonceFormat::Hex { byte_len } => {
             let nbytes = (*byte_len).clamp(1, 64);
-            let mut out = String::with_capacity(nbytes * 2);
-            let mut generated = 0usize;
-            while generated < nbytes {
+            let mut raw = Vec::with_capacity(nbytes);
+            while raw.len() < nbytes {
                 let chunk = splitmix64(&mut state).to_be_bytes();
-                for &b in &chunk {
-                    if generated >= nbytes {
-                        break;
-                    }
-                    out.push_str(&format!("{b:02x}"));
-                    generated += 1;
-                }
+                let take = (nbytes - raw.len()).min(chunk.len());
+                raw.extend_from_slice(&chunk[..take]);
             }
-            out
+            hex_encode(&raw, false)
         }
     }
 }

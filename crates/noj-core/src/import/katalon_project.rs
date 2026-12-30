@@ -14,38 +14,9 @@ use crate::suite::SuiteFile;
 use crate::testcase::Locator;
 
 use super::katalon::parse_katalon_script_with_objects;
-use super::{is_secret_like_name, make_placeholder_id, slugify_name, ImportError, ImportReport};
-
-fn slugify_segment(raw: &str, fallback: &str) -> String {
-    let mut out = String::new();
-    let mut prev_dash = false;
-    for c in raw.trim().chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !out.is_empty() {
-            out.push('-');
-            prev_dash = true;
-        }
-    }
-    let trimmed = out.trim_end_matches('-');
-    if trimmed.is_empty() {
-        fallback.to_owned()
-    } else {
-        trimmed.chars().take(64).collect()
-    }
-}
-
-fn unquote_groovy_literal(raw: &str) -> String {
-    let t = raw.trim();
-    if t.len() >= 2
-        && ((t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')))
-    {
-        t[1..t.len() - 1].to_owned()
-    } else {
-        t.to_owned()
-    }
-}
+use super::{
+    is_secret_like_name, make_placeholder_id, slugify_name, unquote, ImportError, ImportReport,
+};
 
 fn read_text_event(e: &quick_xml::events::BytesText<'_>) -> Result<String, ImportError> {
     let raw = e.xml_content(XmlVersion::default());
@@ -134,8 +105,8 @@ fn flatten_object_rs_key(rel_rs_path: &str) -> Result<ElementRefKey, ImportError
         [only] => ("katalon".to_owned(), (*only).to_owned()),
         [dirs @ .., last] => (dirs.join("-"), (*last).to_owned()),
     };
-    let file_slug = slugify_segment(&file_raw, "katalon");
-    let elem_slug = slugify_segment(&elem_raw, "element");
+    let file_slug = slugify_name(&file_raw);
+    let elem_slug = slugify_name(&elem_raw);
     ElementRefKey::parse(&format!("{file_slug}.{elem_slug}"))
         .map_err(|e| ImportError::Parse(e.to_string()))
 }
@@ -303,7 +274,11 @@ pub fn parse_katalon_profile_glbl(
     stem: &str,
     xml: &str,
 ) -> Result<(EnvironmentFile, Vec<String>), ImportError> {
-    let env_name = slugify_segment(stem, "default");
+    let env_name = if stem.trim().is_empty() {
+        "default".to_owned()
+    } else {
+        slugify_name(stem)
+    };
     let mut env = EnvironmentFile::new(env_name.clone());
     let mut warnings = Vec::new();
 
@@ -326,7 +301,7 @@ pub fn parse_katalon_profile_glbl(
             Ok(Event::End(e)) => {
                 let tag = e.name().as_ref().to_owned();
                 if tag == "GlobalVariableEntity" && !cur_name.is_empty() {
-                    let val = unquote_groovy_literal(&cur_val);
+                    let val = unquote(&cur_val);
                     if is_secret_like_name(&cur_name) || looks_encrypted_value(&val) {
                         env.secrets.insert(cur_name.clone());
                         warnings.push(format!(
@@ -376,7 +351,11 @@ pub fn parse_katalon_suite_ts(
     xml: &str,
     test_map: &BTreeMap<String, String>,
 ) -> Result<SuiteFile, ImportError> {
-    let suite_name = slugify_segment(stem, "imported-suite");
+    let suite_name = if stem.trim().is_empty() {
+        "imported-suite".to_owned()
+    } else {
+        slugify_name(stem)
+    };
     let mut suite = SuiteFile::new(suite_name);
 
     let mut reader = Reader::from_str(xml);

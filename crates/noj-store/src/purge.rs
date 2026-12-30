@@ -6,9 +6,10 @@ use std::path::Path;
 
 use crate::api_db::WORKSPACE_DB_FILE;
 use crate::atomic::TEMP_SUFFIX;
-use crate::lock::WORKSPACE_LOCK_FILE;
 use crate::secrets_vault::VAULT_FILE_NAME;
 use crate::StoreError;
+
+const WORKSPACE_LOCK_FILE: &str = "workspace.lock";
 
 const KNOWN_APP_SETTINGS_FILES: &[&str] = &[
     "app-settings.json",

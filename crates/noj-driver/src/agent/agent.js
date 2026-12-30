@@ -8,7 +8,7 @@
   let seq = 0;
   const SNIPPET_MAX = 200000; // engine masks, then cuts to 2000
   const VALUE_MAX = 262144;
-  // ponytail: values over 256 KiB are cut and end in an ellipsis, so equality on them cannot pass
+  // ponytail: values over 256 KiB are cut and end in an ellipsis, so equality on them cannot pass; raise cap or stream chunks if a real test asserts >256 KiB text
   const cap = (v) => (typeof v === 'string' && v.length > VALUE_MAX ? v.slice(0, VALUE_MAX) + '\u2026' : v);
 
   const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
@@ -324,7 +324,7 @@
 
   // Video: keeps secrets invisible for as long as the page lives. `filter` hides without changing
   // what visibility checks, clicks or assertions see.
-  // ponytail: rescans the whole page on each change; only runs for video runs that use secrets.
+  // ponytail: rescans the whole page on each change; only runs for video runs that use secrets; narrow to mutated subtrees if video-run DOM masking lags on large pages
   let guarded = [];
   const guard = () => {
     for (const el of holders(guarded)) {
@@ -722,7 +722,7 @@
     const sameRow = cells.filter((c) => c.closest('.ag-row')?.getAttribute('row-index') === rowIndex);
     const column = cell.getAttribute('col-id');
     const meta = { op: 'clickCell', column, targetColumn: column, exact: true };
-    // ponytail: uniqueness is checked over rendered rows only; a virtualised duplicate needs an edited rowText
+    // ponytail: uniqueness is checked over rendered rows only; a virtualised duplicate needs an edited rowText; query virtual scroll model if duplicate visible rows cause flaky table clicks
     const key = [cell, ...sameRow].find((c) => {
       const text = norm(c.textContent);
       const col = c.getAttribute('col-id');
@@ -785,7 +785,7 @@
   }
 
   const isoDate = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-  // ponytail: English month names only; localised calendars without data attributes are not recognised
+  // ponytail: English month names only; localised calendars without data attributes are not recognised; add locale month map when non-English datepickers are targeted
   function dateFromText(text, dayOfMonth) {
     const s = text.toLowerCase();
     const iso = /\d{4}-\d{2}-\d{2}/.exec(s);

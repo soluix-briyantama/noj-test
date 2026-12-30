@@ -14,11 +14,6 @@ use crate::error::StoreError;
 
 pub const SIG_SECRET_SCOPE: &str = "sig";
 
-/// Canonical secret entry key for a signature private key or secret.
-pub fn signature_secret_key(workspace_id: &WorkspaceId, key_name: &str) -> String {
-    format!("noj-test/{workspace_id}/{SIG_SECRET_SCOPE}/{key_name}")
-}
-
 /// Non-sensitive metadata returned after importing a signature private key.
 /// Never contains private key bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +66,8 @@ fn encode_normalized_pem(der: &[u8], format: KeyFormat) -> String {
 }
 
 /// Validates and (if encrypted) decrypts an RSA PEM private key, stores the normalized PEM in
-/// `store` under `signature_secret_key(workspace_id, key_name)`, and returns secret-free metadata.
+/// `store` under `noj_core::secret_entry_key(workspace_id, SIG_SECRET_SCOPE, key_name)`, and
+/// returns secret-free metadata.
 pub fn import_signature_private_key(
     store: &dyn SecretStore,
     workspace_id: &WorkspaceId,
@@ -197,8 +193,8 @@ J2efy6TPK4NIcHlfA35EWDclMTLxhSQB4Hv/fHkKnEjVZuN2KNudR2k=
     fn signature_secret_key_matches_canonical_entry_key() {
         let w = ws();
         assert_eq!(
-            signature_secret_key(&w, "bi-snap-key"),
-            secret_entry_key(&w, SIG_SECRET_SCOPE, "bi-snap-key")
+            secret_entry_key(&w, SIG_SECRET_SCOPE, "bi-snap-key"),
+            format!("noj-test/{w}/{SIG_SECRET_SCOPE}/bi-snap-key")
         );
     }
 

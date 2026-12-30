@@ -1,16 +1,18 @@
 //! Process-wide state managed by Tauri.
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio_util::sync::CancellationToken;
 
+use crate::dto::IpcError;
 use crate::logging::AppLogRing;
-use noj_core::{ActiveModules, SecretStore};
+use noj_core::{ActiveModules, ErrorCode, SecretStore, WorkspaceId};
 use noj_driver::port::BrowserDriver;
 use noj_engine::{RecorderHandle, RunHandle};
 use noj_http::port::HttpEngine;
 use noj_store::{
-    AppSettingsStore, Deps, OpenWorkspace, RecentWorkspaces, ResponseSpool, WorkspaceTrustStore,
+    AppSettingsStore, Deps, OpenWorkspace, RecentWorkspaces, ResponseSpool, WorkspaceRoot,
+    WorkspaceTrustStore,
 };
 
 #[derive(Clone)]
@@ -150,6 +152,41 @@ pub fn request_stop(slot: &RunSlot) {
             }
         }
     }
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
+) -> Result<T, IpcError> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))?
+}
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>, IpcError> {
+    m.lock()
+        .map_err(|_| IpcError::new(ErrorCode::Internal, "state lock poisoned"))
+}
+
+pub(crate) fn current_workspace_root(
+    current: &Mutex<Option<OpenWorkspace>>,
+) -> Result<WorkspaceRoot, IpcError> {
+    let guard = lock(current)?;
+    let ws = guard
+        .as_ref()
+        .ok_or_else(|| IpcError::new(ErrorCode::NoOpenWorkspace, "no workspace is open"))?;
+    Ok(ws.workspace_root().clone())
+}
+
+pub(crate) fn current_workspace_id(
+    current: &Mutex<Option<OpenWorkspace>>,
+) -> Result<WorkspaceId, IpcError> {
+    let guard = lock(current)?;
+    let ws = guard
+        .as_ref()
+        .ok_or_else(|| IpcError::new(ErrorCode::NoOpenWorkspace, "no workspace is open"))?;
+    ws.info()
+        .id
+        .ok_or_else(|| IpcError::new(ErrorCode::InvalidArgument, "workspace has no id"))
 }
 
 #[cfg(test)]

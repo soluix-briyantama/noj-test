@@ -5,8 +5,8 @@ use std::fmt;
 use noj_core::api::inheritance::{resolve_effective_signature, InheritedSource};
 use noj_core::api::json_cst::CstPathSegment;
 use noj_core::api::signing::{
-    ComponentSource, NonceFormat, ResolvedComponentValue, SignatureAttachment, SignaturePlacement,
-    SignatureProfileSpec, SignatureTypeRegistry, TransformRegistry,
+    validate_algorithm, validate_transform_step, ComponentSource, NonceFormat,
+    ResolvedComponentValue, SignatureAttachment, SignaturePlacement, SignatureProfileSpec,
 };
 use noj_core::api::SecretRedactor;
 
@@ -43,13 +43,11 @@ pub fn validate_signature_profile(
     spec: &SignatureProfileSpec,
 ) -> Result<(), Vec<SignatureValidationIssue>> {
     let mut issues = Vec::new();
-    let sig_reg = SignatureTypeRegistry;
-    let tr_reg = TransformRegistry;
 
-    if let Err(err) = sig_reg.validate_algorithm(&spec.algorithm) {
+    if let Err(message) = validate_algorithm(&spec.algorithm) {
         issues.push(SignatureValidationIssue {
             field: "algorithm".to_owned(),
-            message: err.message,
+            message,
         });
     }
 
@@ -84,10 +82,10 @@ pub fn validate_signature_profile(
         }
 
         for (t_idx, step) in comp.transforms.iter().enumerate() {
-            if let Err(err) = tr_reg.validate_step(step) {
+            if let Err(message) = validate_transform_step(step) {
                 issues.push(SignatureValidationIssue {
                     field: format!("components[{idx}].transforms[{t_idx}]"),
-                    message: err.message,
+                    message,
                 });
             }
         }

@@ -6,7 +6,6 @@ import MoveControls from '../components/MoveControls.svelte';
 import SplitPane from '../components/SplitPane.svelte';
 import StatusBadge from '../components/StatusBadge.svelte';
 import { theme } from '../theme.svelte';
-import { rovingFocus } from './rovingFocus';
 import SkipLink from './SkipLink.svelte';
 import Tree, { type TreeNode } from './Tree.svelte';
 
@@ -271,7 +270,7 @@ describe('ErrorPresenter.svelte', () => {
   });
 });
 
-describe('SkipLink and rovingFocus action', () => {
+describe('SkipLink', () => {
   test('SkipLink renders target href and label', () => {
     mounted = mount(SkipLink, {
       target: document.body,
@@ -281,29 +280,6 @@ describe('SkipLink and rovingFocus action', () => {
     const link = document.querySelector<HTMLAnchorElement>('a.skip-link')!;
     expect(link.getAttribute('href')).toBe('#workbench');
     expect(link.textContent).toBe('Skip to workbench');
-  });
-
-  test('rovingFocus manages tabindex on ArrowDown/ArrowUp/Home/End', () => {
-    const container = document.createElement('div');
-    container.innerHTML = '<button>One</button><button>Two</button><button>Three</button>';
-    document.body.appendChild(container);
-    const action = rovingFocus(container, { orientation: 'vertical' });
-
-    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('button'));
-    expect(buttons.map((b) => b.tabIndex)).toEqual([0, -1, -1]);
-
-    buttons[0]?.focus();
-    container.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    expect(buttons.map((b) => b.tabIndex)).toEqual([-1, 0, -1]);
-    expect(document.activeElement).toBe(buttons[1]);
-
-    container.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    expect(document.activeElement).toBe(buttons[2]);
-
-    container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-    expect(document.activeElement).toBe(buttons[0]);
-
-    action?.destroy?.();
   });
 });
 

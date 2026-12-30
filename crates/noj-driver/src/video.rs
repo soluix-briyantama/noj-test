@@ -7,6 +7,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+use crate::launch::strip_secret_env;
+
 /// Frame rate the screencast is sampled and encoded at.
 pub const VIDEO_FPS: u32 = 5;
 /// ~2 minutes at 5 fps; caps RAM usage during long runs.
@@ -215,14 +217,6 @@ fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
         i += 2 + usize::from(be(i + 2)?);
     }
     None
-}
-
-fn strip_secret_env(cmd: &mut Command) {
-    for (k, _) in std::env::vars() {
-        if k.starts_with("NOJ_TEST_SECRET_") {
-            cmd.env_remove(&k);
-        }
-    }
 }
 
 #[cfg(test)]

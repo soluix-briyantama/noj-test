@@ -162,7 +162,7 @@ fn kill_pid_tree(pid: u32) {
         .status();
 }
 
-// ponytail: unix has no host-death kill (no PR_SET_PDEATHSIG without unsafe), `kill_all` on exit is the only net there
+// ponytail: unix has no host-death kill (no PR_SET_PDEATHSIG without unsafe), `kill_all` on exit is the only net there; revisit with an audited safe crate if Unix orphan browsers are reported
 #[cfg(unix)]
 fn kill_pid_tree(pid: u32) {
     // Failure means the group is already gone.
@@ -335,6 +335,17 @@ fn make_job(child: &Child) -> Option<win32job::Job> {
     Some(job)
 }
 
+/// SEC-39: removes `NOJ_TEST_SECRET_*` env vars from a child process command.
+pub(crate) fn strip_secret_env(cmd: &mut Command) {
+    for (k, _) in std::env::vars_os() {
+        if k.to_str()
+            .is_some_and(|s| s.starts_with("NOJ_TEST_SECRET_"))
+        {
+            cmd.env_remove(&k);
+        }
+    }
+}
+
 impl BrowserProcess {
     pub async fn launch(
         browser: &DetectedBrowser,
@@ -351,14 +362,7 @@ impl BrowserProcess {
         let dir = prepare_dir(profile, env)?;
 
         let mut cmd = Command::new(&browser.path);
-        // SEC-39: never leak NOJ_TEST_SECRET_* env vars to spawned browser child processes.
-        for (k, _) in std::env::vars_os() {
-            if k.to_str()
-                .is_some_and(|s| s.starts_with("NOJ_TEST_SECRET_"))
-            {
-                cmd.env_remove(&k);
-            }
-        }
+        strip_secret_env(&mut cmd);
         cmd.args(launch_args(profile, dir.path()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -378,7 +382,7 @@ impl BrowserProcess {
         let pid = child.id();
         live().insert(pid, dir.temp_path());
         #[cfg(windows)]
-        // ponytail: assignment happens just after spawn, a browser child spawned in that window escapes the job, the kill paths then sweep by pid tree
+        // ponytail: assignment happens just after spawn, a browser child spawned in that window escapes the job, the kill paths then sweep by pid tree; switch to suspended-process creation if orphan child processes ever survive teardown
         let job = make_job(&child);
         let mut p = BrowserProcess {
             child: Some(child),

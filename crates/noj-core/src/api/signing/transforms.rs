@@ -5,10 +5,9 @@ use base64::Engine;
 use thiserror::Error;
 
 use crate::api::json_cst::minify_json_cst;
-use crate::api::signing::model::{HashAlgo, TimestampFormat, TransformStep, UrlEncodeMode};
+use crate::api::signing::model::{HashAlgo, TimestampConfig, TransformStep, UrlEncodeMode};
 use crate::api::signing::signers::compute_hash;
-use crate::api::vars::format_offset_millis;
-use crate::time::format_utc_millis;
+use crate::api::signing::timestamp_nonce::format_timestamp;
 
 /// Error returned when a signing component transform fails (`E-SIG-005`).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -93,20 +92,14 @@ fn from_hex_digit(b: u8) -> Result<u8, TransformError> {
 }
 
 fn url_encode(bytes: &[u8], mode: UrlEncodeMode) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(bytes.len());
-    for &b in bytes {
-        let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
-        if unreserved {
-            out.push(char::from(b));
-        } else if b == b' ' && mode == UrlEncodeMode::FormPlus {
-            out.push('+');
-        } else {
-            out.push('%');
-            out.push(char::from(HEX[usize::from(b >> 4)]));
-            out.push(char::from(HEX[usize::from(b & 0x0f)]));
-        }
-    }
+    crate::api::percent_encode_bytes_into(
+        bytes,
+        crate::api::is_rfc3986_unreserved,
+        true,
+        mode == UrlEncodeMode::FormPlus,
+        &mut out,
+    );
     out
 }
 
@@ -190,15 +183,6 @@ pub(crate) fn parse_iso8601_to_millis(s: &str) -> Option<i64> {
     local_ms.checked_sub(offset_minutes * 60_000)
 }
 
-fn format_ts_value(utc_millis: i64, format: TimestampFormat, tz_offset_minutes: i32) -> String {
-    match format {
-        TimestampFormat::UnixSeconds => (utc_millis / 1000).to_string(),
-        TimestampFormat::UnixMillis => utc_millis.to_string(),
-        TimestampFormat::Iso8601Utc => format_utc_millis(utc_millis),
-        TimestampFormat::Iso8601Offset => format_offset_millis(utc_millis, tz_offset_minutes),
-    }
-}
-
 fn apply_one(val: TransformValue, step: &TransformStep) -> Result<TransformValue, TransformError> {
     match step {
         TransformStep::Trim => Ok(TransformValue::Text(val.into_text()?.trim().to_owned())),
@@ -267,10 +251,12 @@ fn apply_one(val: TransformValue, step: &TransformStep) -> Result<TransformValue
         } => {
             let text = val.into_text()?;
             let ms = parse_epoch_millis(&text)?;
-            Ok(TransformValue::Text(format_ts_value(
+            Ok(TransformValue::Text(format_timestamp(
                 ms,
-                *format,
-                *tz_offset_minutes,
+                &TimestampConfig {
+                    format: *format,
+                    tz_offset_minutes: *tz_offset_minutes,
+                },
             )))
         }
         TransformStep::Join { separator } => {
@@ -320,6 +306,7 @@ pub fn chain_has_hash(steps: &[TransformStep]) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::api::signing::model::TimestampFormat;
 
     #[test]
     fn json_minify_hash_hex_pipeline_preserves_raw_numbers() {

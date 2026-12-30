@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
-use noj_core::api::secrets::{SecretRedactor, SecretRef, SecretScanner};
+use noj_core::api::secrets::{SecretRedactor, SecretRef};
 use noj_core::api::signing::{
     format_timestamp, generate_nonce, parse_rsa_private_key_pem, prepare_body_for_signing,
     ComponentSource, NonceFormat, SignatureAlgorithm, SignaturePlacement, SignatureProfileSpec,
@@ -16,9 +16,9 @@ use noj_core::api::verification::{
     CharDiff, ClockSkewHint, ComponentDiffRow, ExpectedVerificationInput, ProbeInputs, ProbeReport,
     ProbeVariant, VerificationReport, VerificationVerdict,
 };
-use noj_core::secrets::SECRET_MASK;
 use tokio_util::sync::CancellationToken;
 
+use crate::api::history::scrub_text_with_scanner;
 use crate::api::pipeline::{prepare_send_internal, FullSendInput, PipelinePrepareError};
 
 /// Schema version for persisted `api_history.verification_json` payloads (`#913`).
@@ -74,7 +74,7 @@ pub struct VerificationHistoryRecorder;
 impl VerificationHistoryRecorder {
     /// Redacts known secrets and scanner-detected secret patterns from a serialized JSON string.
     pub fn scrub_json(raw_json: &str, redactor: &SecretRedactor) -> String {
-        scrub_text(raw_json, redactor)
+        scrub_text_with_scanner(raw_json, redactor)
     }
 
     /// Serializes and redacts a `VerificationHistoryRecord`.
@@ -96,27 +96,6 @@ impl VerificationHistoryRecorder {
         let redacted = Self::serialize_redacted(record, redactor)?;
         sink.attach_verification(history_id, &redacted)
     }
-}
-
-fn scrub_text(input: &str, redactor: &SecretRedactor) -> String {
-    let after_redactor = redactor.redact(input).text;
-    let findings = SecretScanner.scan_text(&after_redactor);
-    if findings.is_empty() {
-        return after_redactor;
-    }
-
-    let mut out = String::with_capacity(after_redactor.len());
-    let mut cursor = 0usize;
-    for f in findings {
-        if f.byte_range.start < cursor || f.byte_range.end > after_redactor.len() {
-            continue;
-        }
-        out.push_str(&after_redactor[cursor..f.byte_range.start]);
-        out.push_str(SECRET_MASK);
-        cursor = f.byte_range.end;
-    }
-    out.push_str(&after_redactor[cursor..]);
-    out
 }
 
 fn redact_char_diff(diff: &mut CharDiff, redactor: &SecretRedactor) {
@@ -522,7 +501,7 @@ pub fn format_verification_diff_text(
     }
 
     let raw = lines.join("\n");
-    scrub_text(&raw, redactor)
+    scrub_text_with_scanner(&raw, redactor)
 }
 
 #[cfg(test)]
@@ -540,6 +519,7 @@ mod tests {
         TimestampFormat, TrailingNewline,
     };
     use noj_core::api::vars::ApiVarScope;
+    use noj_core::secrets::SECRET_MASK;
 
     use super::*;
 

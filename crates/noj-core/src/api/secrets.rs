@@ -233,17 +233,13 @@ impl SecretRedactor {
 
 fn percent_encode(input: &str, uppercase: bool, space_as_plus: bool) -> String {
     let mut out = String::with_capacity(input.len());
-    for &b in input.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(b));
-        } else if space_as_plus && b == b' ' {
-            out.push('+');
-        } else if uppercase {
-            out.push_str(&format!("%{b:02X}"));
-        } else {
-            out.push_str(&format!("%{b:02x}"));
-        }
-    }
+    crate::api::percent_encode_bytes_into(
+        input.as_bytes(),
+        crate::api::is_rfc3986_unreserved,
+        uppercase,
+        space_as_plus,
+        &mut out,
+    );
     out
 }
 

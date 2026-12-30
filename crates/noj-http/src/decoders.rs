@@ -277,12 +277,10 @@ impl DecoderPipeline {
             return Ok((None, self.wire_body_bytes, self.decoded_body_bytes));
         }
 
-        let mut stages = std::mem::take(&mut self.stages);
+        let mut stages = std::collections::VecDeque::from(std::mem::take(&mut self.stages));
         let mut carry: Vec<u8> = Vec::new();
-        let mut idx = 0;
 
-        while idx < stages.len() {
-            let stage = stages.remove(idx);
+        while let Some(stage) = stages.pop_front() {
             let mut flushed = stage.finish()?;
             if !carry.is_empty() {
                 carry.extend_from_slice(&flushed);
@@ -299,8 +297,6 @@ impl DecoderPipeline {
             if !next_data.is_empty() {
                 carry.extend_from_slice(&next_data);
             }
-            // idx stays 0 because we removed element 0.
-            let _ = &mut idx;
         }
 
         let final_chunk = if carry.is_empty() {
@@ -311,14 +307,6 @@ impl DecoderPipeline {
         };
 
         Ok((final_chunk, self.wire_body_bytes, self.decoded_body_bytes))
-    }
-
-    pub fn wire_body_bytes(&self) -> u64 {
-        self.wire_body_bytes
-    }
-
-    pub fn decoded_body_bytes(&self) -> u64 {
-        self.decoded_body_bytes
     }
 }
 

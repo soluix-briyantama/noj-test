@@ -3,9 +3,8 @@ use std::time::Duration;
 
 use noj_core::run::DriverError;
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
+use crate::loopback_http::{self, LoopbackHttpError};
 use crate::port::CallCtx;
 
 /// Minimal HTTP/1.1 client bound strictly to `127.0.0.1:<port>`.
@@ -66,124 +65,42 @@ impl WebDriverHttp {
         path: &str,
         body: Option<&Value>,
     ) -> Result<HttpResponse, DriverError> {
-        let addr = format!("127.0.0.1:{}", self.port);
-        let mut stream = TcpStream::connect(&addr).await.map_err(|e| {
-            DriverError::Protocol(format!("WebDriver connect failed ({addr}): {e}"))
+        let payload = match body {
+            Some(v) => Some(
+                serde_json::to_vec(v)
+                    .map_err(|e| DriverError::Protocol(format!("JSON encode failed: {e}")))?,
+            ),
+            None => None,
+        };
+        let resp = loopback_http::request(
+            "127.0.0.1",
+            self.port,
+            method,
+            path,
+            payload.as_deref(),
+            None,
+        )
+        .await
+        .map_err(|e| match e {
+            LoopbackHttpError::Io(m) => DriverError::Protocol(format!(
+                "WebDriver I/O failed (127.0.0.1:{}): {m}",
+                self.port
+            )),
+            LoopbackHttpError::Protocol(m) => DriverError::Protocol(m),
         })?;
 
-        let payload = match body {
-            Some(v) => serde_json::to_vec(v)
-                .map_err(|e| DriverError::Protocol(format!("JSON encode failed: {e}")))?,
-            None => Vec::new(),
-        };
-        let req = if body.is_some() {
-            format!(
-                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                self.port,
-                payload.len()
-            )
+        let body = if resp.body.is_empty() {
+            Value::Null
         } else {
-            format!(
-                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
-                self.port
-            )
+            serde_json::from_slice(&resp.body)
+                .map_err(|e| DriverError::Protocol(format!("invalid JSON from WebDriver: {e}")))?
         };
 
-        stream
-            .write_all(req.as_bytes())
-            .await
-            .map_err(|e| DriverError::Protocol(format!("WebDriver write failed: {e}")))?;
-        if !payload.is_empty() {
-            stream
-                .write_all(&payload)
-                .await
-                .map_err(|e| DriverError::Protocol(format!("WebDriver write body failed: {e}")))?;
-        }
-        stream
-            .flush()
-            .await
-            .map_err(|e| DriverError::Protocol(format!("WebDriver flush failed: {e}")))?;
-
-        let mut raw = Vec::new();
-        stream
-            .read_to_end(&mut raw)
-            .await
-            .map_err(|e| DriverError::Protocol(format!("WebDriver read failed: {e}")))?;
-
-        parse_http_response(&raw)
+        Ok(HttpResponse {
+            status: resp.status,
+            body,
+        })
     }
-}
-
-fn parse_http_response(raw: &[u8]) -> Result<HttpResponse, DriverError> {
-    let split = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| DriverError::Protocol("malformed HTTP response from WebDriver".into()))?;
-    let head = std::str::from_utf8(&raw[..split])
-        .map_err(|e| DriverError::Protocol(format!("non-UTF8 WebDriver headers: {e}")))?;
-    let mut lines = head.lines();
-    let status_line = lines
-        .next()
-        .ok_or_else(|| DriverError::Protocol("empty WebDriver status line".into()))?;
-    let status: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| DriverError::Protocol(format!("invalid HTTP status: {status_line}")))?;
-
-    let mut chunked = false;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("transfer-encoding")
-                && v.to_ascii_lowercase().contains("chunked")
-            {
-                chunked = true;
-            }
-        }
-    }
-
-    let body_raw = &raw[split + 4..];
-    let body_bytes = if chunked {
-        decode_chunked(body_raw)?
-    } else {
-        body_raw.to_vec()
-    };
-
-    let body = if body_bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&body_bytes)
-            .map_err(|e| DriverError::Protocol(format!("invalid JSON from WebDriver: {e}")))?
-    };
-
-    Ok(HttpResponse { status, body })
-}
-
-fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, DriverError> {
-    let mut out = Vec::new();
-    while let Some(pos) = data.windows(2).position(|w| w == b"\r\n") {
-        let size_str = std::str::from_utf8(&data[..pos])
-            .map_err(|e| DriverError::Protocol(format!("invalid chunk header: {e}")))?
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim();
-        let size = usize::from_str_radix(size_str, 16)
-            .map_err(|e| DriverError::Protocol(format!("invalid chunk size '{size_str}': {e}")))?;
-        data = &data[pos + 2..];
-        if size == 0 {
-            break;
-        }
-        if data.len() < size {
-            return Err(DriverError::Protocol("truncated chunked body".into()));
-        }
-        out.extend_from_slice(&data[..size]);
-        data = &data[size..];
-        if data.starts_with(b"\r\n") {
-            data = &data[2..];
-        }
-    }
-    Ok(out)
 }
 
 /// Maps a W3C WebDriver error payload (`{ "value": { "error": "...", "message": "..." } }`)

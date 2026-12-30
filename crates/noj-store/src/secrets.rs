@@ -10,11 +10,6 @@ pub const ENV_SECRET_PREFIX: &str = "NOJ_TEST_SECRET_";
 pub const KEYRING_INLINE_LIMIT: usize = 2560;
 const CHUNK_MANIFEST_PREFIX: &str = "__noj_chunked__:";
 
-/// Canonical keyring entry key for per-request authentication secrets.
-pub fn auth_secret_key(workspace_id: &WorkspaceId, request_id: &str, field: &str) -> String {
-    format!("noj-test/{workspace_id}/auth/{request_id}/{field}")
-}
-
 trait RawKeyValueBackend {
     fn get_raw(&self, key: &str) -> Result<Option<String>, SecretError>;
     fn set_raw(&self, key: &str, value: &str) -> Result<(), SecretError>;
@@ -480,16 +475,9 @@ mod tests {
     }
 
     #[test]
-    fn auth_secret_key_format() {
-        let w = ws();
-        let k = auth_secret_key(&w, "req_42", "bearer_token");
-        assert_eq!(k, format!("noj-test/{w}/auth/req_42/bearer_token"));
-    }
-
-    #[test]
     fn chunked_secret_round_trip_overwrite_and_delete() {
         let backend = MapBackend::default();
-        let key = auth_secret_key(&ws(), "req_1", "private_key");
+        let key = secret_entry_key(&ws(), "auth", "req_1/private_key");
 
         // Large secret > KEYRING_INLINE_LIMIT with a 2-byte UTF-8 char straddling the 2560B boundary.
         let large = format!(
