@@ -1,12 +1,11 @@
 //! Resolves a user-supplied endpoint to a browser WebSocket URL (loopback only).
 
 use super::CdpError;
+use crate::loopback_http::{self, LoopbackHttpError};
 use serde_json::Value;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
-const MAX_RESPONSE: u64 = 1024 * 1024;
+const MAX_RESPONSE: usize = 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// `ws://` URLs pass through; `http://host:port` asks `/json/version`.
@@ -49,7 +48,7 @@ fn authority(rest: &str) -> Result<(String, u16), CdpError> {
             None => (auth.to_owned(), None),
         },
     };
-    if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
+    if !noj_core::api::is_loopback_host(&host) {
         return Err(CdpError::NotLoopback(host));
     }
     let port = match port {
@@ -62,62 +61,26 @@ fn authority(rest: &str) -> Result<(String, u16), CdpError> {
 }
 
 async fn get_version(host: &str, port: u16) -> Result<String, CdpError> {
-    let io = |e: std::io::Error| CdpError::Io(e.to_string());
-    let connect_host = host.trim_matches(['[', ']']);
-    let mut s = TcpStream::connect((connect_host, port)).await.map_err(io)?;
-    // Chrome answers HTTP/1.0 with an empty reply and keeps an HTTP/1.1 socket open after the
-    // body, so read the headers and then exactly Content-Length bytes (EOF when absent).
-    let req =
-        format!("GET /json/version HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
-    s.write_all(req.as_bytes()).await.map_err(io)?;
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let (head_end, content_length) = loop {
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&buf[..i]).to_ascii_lowercase();
-            let cl = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .and_then(|v| v.trim().parse::<usize>().ok());
-            break (i + 4, cl);
-        }
-        if buf.len() as u64 > MAX_RESPONSE {
-            return Err(CdpError::Protocol("response too large".into()));
-        }
-        let n = s.read(&mut chunk).await.map_err(io)?;
-        if n == 0 {
-            return Err(CdpError::Protocol("malformed http response".into()));
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    };
-    if content_length.is_some_and(|cl| cl as u64 > MAX_RESPONSE) {
-        return Err(CdpError::Protocol("response too large".into()));
+    let resp = loopback_http::request(host, port, "GET", "/json/version", None, Some(MAX_RESPONSE))
+        .await
+        .map_err(|e| match e {
+            LoopbackHttpError::Io(m) => CdpError::Io(m),
+            LoopbackHttpError::Protocol(m) => CdpError::Protocol(m),
+        })?;
+    if resp.status != 200 {
+        return Err(CdpError::Protocol(format!(
+            "unexpected status: {}",
+            resp.status_line
+        )));
     }
-    while content_length.is_none_or(|cl| buf.len() - head_end < cl) {
-        if buf.len() as u64 > MAX_RESPONSE {
-            return Err(CdpError::Protocol("response too large".into()));
-        }
-        let n = s.read(&mut chunk).await.map_err(io)?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
-    let text = String::from_utf8(buf).map_err(|e| CdpError::Protocol(e.to_string()))?;
-    let (head, body) = text
-        .split_once("\r\n\r\n")
-        .ok_or_else(|| CdpError::Protocol("malformed http response".into()))?;
-    let status = head.lines().next().unwrap_or_default();
-    if status.split(' ').nth(1) != Some("200") {
-        return Err(CdpError::Protocol(format!("unexpected status: {status}")));
-    }
-    Ok(body.to_owned())
+    String::from_utf8(resp.body).map_err(|e| CdpError::Protocol(e.to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     async fn serve(reply: Vec<u8>) -> u16 {

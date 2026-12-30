@@ -2208,7 +2208,6 @@ dependencies = [
  "noj-driver",
  "noj-engine",
  "noj-store",
- "serde_json",
  "tempfile",
  "tokio",
  "tokio-util",

@@ -5,6 +5,7 @@ use noj_core::{
 };
 
 use crate::atomic::atomic_write;
+use crate::environments::{delete_yaml_if_exists, list_yaml_stems, read_yaml_utf8};
 use crate::error::StoreError;
 use crate::path::WorkspaceRoot;
 use crate::test_files;
@@ -23,12 +24,7 @@ pub fn read_suite(
     name: &str,
 ) -> Result<SuiteFile, StoreError> {
     let rel = suite_rel(name)?;
-    let abs = root.resolve(&rel)?.abs().to_path_buf();
-    let bytes = fs.read(&abs).map_err(|e| StoreError::io(&abs, e))?;
-    let text = String::from_utf8(bytes).map_err(|_| StoreError::Corrupt {
-        path: abs.clone(),
-        message: "suite file is not valid UTF-8".into(),
-    })?;
+    let text = read_yaml_utf8(root, fs, &rel, "suite")?;
     let mut parsed: SuiteFile = from_yaml(&rel, &text)?;
     if parsed.schema_version > SUITE_SCHEMA_VERSION {
         return Err(StoreError::UnsupportedSchemaVersion {
@@ -47,19 +43,7 @@ pub fn list_suites(
     root: &WorkspaceRoot,
     fs: &dyn FileSystem,
 ) -> Result<Vec<SuiteFile>, StoreError> {
-    let dir_abs = root.resolve(SUITES_DIR)?.abs().to_path_buf();
-    if !fs.is_dir(&dir_abs) {
-        return Ok(Vec::new());
-    }
-    let mut stems: Vec<String> = fs
-        .read_dir(&dir_abs)
-        .map_err(|e| StoreError::io(&dir_abs, e))?
-        .into_iter()
-        .filter(|e| !e.is_dir)
-        .filter_map(|e| e.name.strip_suffix(".yml").map(str::to_owned))
-        .collect();
-    stems.sort();
-
+    let stems = list_yaml_stems(root, fs, SUITES_DIR)?;
     let mut out = Vec::with_capacity(stems.len());
     for stem in stems {
         if validate_suite_name(&stem).is_err() {
@@ -94,12 +78,7 @@ pub fn delete_suite(
     name: &str,
 ) -> Result<(), StoreError> {
     let rel = suite_rel(name)?;
-    let abs = root.resolve(&rel)?.abs().to_path_buf();
-    match fs.remove_file(&abs) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(StoreError::io(&abs, e)),
-    }
+    delete_yaml_if_exists(root, fs, &rel)
 }
 
 /// Resolves a suite to an ordered list of workspace test paths.

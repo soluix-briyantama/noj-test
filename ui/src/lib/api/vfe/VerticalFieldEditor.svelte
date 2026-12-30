@@ -2,6 +2,7 @@
   import Tree, { type TreeNode } from '../../a11y/Tree.svelte';
   import { t } from '../../i18n/i18n.svelte';
   import { UndoStack } from '../../state/undo-stack.svelte';
+  import { DYNAMIC_VAR_TOKENS } from '../signature/types';
   import {
     applyCstPatch,
     checkTypeChangeLoss,
@@ -42,7 +43,6 @@
     viewportHeight = 360,
   }: Props = $props();
 
-  const DYNAMIC_VARS = ['$timestamp', '$isoTimestamp', '$isoOffsetTimestamp', '$nonce', '$uuid'];
   const datalistId = `vfe-vars-${Math.random().toString(36).slice(2, 9)}`;
 
   const undoStack = new UndoStack<string>(100);
@@ -61,11 +61,18 @@
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const name of [...variables, ...DYNAMIC_VARS]) {
+    for (const name of variables) {
       const clean = name.trim();
-      if (!clean || seen.has(clean)) continue;
-      seen.add(clean);
-      out.push(`{{${clean}}}`);
+      if (!clean) continue;
+      const token = `{{${clean}}}`;
+      if (seen.has(token)) continue;
+      seen.add(token);
+      out.push(token);
+    }
+    for (const token of DYNAMIC_VAR_TOKENS) {
+      if (seen.has(token)) continue;
+      seen.add(token);
+      out.push(token);
     }
     return out;
   });

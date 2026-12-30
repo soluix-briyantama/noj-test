@@ -1,6 +1,6 @@
 //! IPC commands. Thin: validate, call `noj-store`, map to DTOs. Bodies run on the blocking pool.
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use noj_core::{
     validate_secret_name, BrowserKind, EditCommand, ErrorCode, ResourceProbe, RunControl, RunError,
@@ -28,22 +28,9 @@ use crate::dto::{
     ValidationIssueDto, WorkspaceChangedDto, WorkspaceInfoDto, WorkspaceTrustDto,
     ZipExportSummaryDto, ZipImportSummaryDto, ZipPreviewDto,
 };
-use crate::state::{request_stop, ActiveRecorder, AppState, RunClaim};
+use crate::state::{blocking, lock, request_stop, ActiveRecorder, AppState, RunClaim};
 
 const CHANGED_EVENT: &str = "workspace-changed";
-
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
-) -> Result<T, IpcError> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))?
-}
-
-fn lock<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>, IpcError> {
-    m.lock()
-        .map_err(|_| IpcError::new(ErrorCode::Internal, "workspace state lock poisoned"))
-}
 
 fn with_current<T>(
     current: &Mutex<Option<OpenWorkspace>>,
@@ -65,7 +52,7 @@ fn install(
     let handle = app.clone();
     let sink: ChangeSink = Arc::new(move |c: WorkspaceChange| {
         // ponytail: serialized by hand because the DTO is not Clone; a failed emit means the
-        // window is gone, so the event is dropped.
+        // window is gone, so the event is dropped; derive Clone on DTOs if emit fan-out to multiple windows is added.
         if let Ok(v) = serde_json::to_value(WorkspaceChangedDto::from(c)) {
             let _ = handle.emit(CHANGED_EVENT, v);
         }
@@ -76,7 +63,7 @@ fn install(
     let info = ws.info();
     let scan = noj_store::scan_workspace_scripts(&mut ws);
     let restricted = !state.trust.is_trusted(ws.canonical_root(), &scan);
-    // ponytail: recents are disposable (R1.2); a failed record never fails the open.
+    // ponytail: recents are disposable (R1.2); a failed record never fails the open; surface a warning toast if users report missing recent workspaces.
     let _ = state.recent.record(&info.root, &info.name);
     let old = lock(&state.current)?.replace(ws);
     // Drop outside the guard: joins the writer thread and stops the watcher.
@@ -96,7 +83,7 @@ struct ChannelObserver(Channel<RunEvent>);
 
 impl RunObserver for ChannelObserver {
     fn on_event(&self, event: RunEvent) {
-        // ponytail: a failed send means the window is gone; the run ends via stop or completion.
+        // ponytail: a failed send means the window is gone; the run ends via stop or completion; log channel drop count if run-event loss is ever diagnosed.
         let _ = self.0.send(event);
     }
 }
@@ -481,7 +468,7 @@ pub async fn run_start(
         test_name: snap.test.name.clone(),
     };
     let current = Arc::clone(&state.current);
-    // ponytail: recording failures never abort a run and are not shown in the UI; the run row stays as far as written, a later open marks a still-`running` row errored.
+    // ponytail: recording failures never abort a run and are not shown in the UI; the run row stays as far as written, a later open marks a still-`running` row errored; emit a non-fatal UI toast if silent missing run history is reported.
     let snap_root = snap.workspace_root.clone();
     // A workspace swapped in while the browser launched must not receive this run.
     let recorder = blocking(move || {
@@ -550,7 +537,7 @@ pub async fn run_start(
             let _ = tauri::async_runtime::spawn_blocking(move || r.finish()).await;
         }
         if joined.is_err() {
-            // ponytail: best-effort send; a closed window just drops it
+            // ponytail: best-effort send; a closed window just drops it; buffer events if detached/reconnecting UI windows are supported.
             let _ = on_panic.send(RunEvent::Finished {
                 status: RunStatus::Errored,
                 error: Some(RunError {
@@ -1302,29 +1289,13 @@ impl noj_engine::scheduler::DriverFactory for CdpDriverFactory {
     async fn create(
         &self,
     ) -> Result<Arc<dyn noj_driver::port::BrowserDriver>, noj_core::DriverError> {
-        if matches!(
-            self.browser.kind,
-            BrowserKind::Firefox | BrowserKind::Safari
-        ) {
-            let wd = noj_driver::webdriver::WebDriverDriver::launch(
-                self.browser.kind,
-                &self.profile,
-                self.test_id_attribute.clone(),
-            )
-            .await?;
-            return Ok(Arc::new(wd));
-        }
-        let process = BrowserProcess::launch(&self.browser, &self.profile, &self.env)
-            .await
-            .map_err(|e| noj_core::DriverError::Protocol(e.to_string()))?;
-        let driver = CdpDriver::connect_launched(
-            process,
+        noj_driver::launch_browser_driver(
+            &self.browser,
+            &self.profile,
+            &self.env,
             self.test_id_attribute.clone(),
-            Emulation::from_profile(&self.profile),
         )
         .await
-        .map_err(|e| noj_core::DriverError::Protocol(e.to_string()))?;
-        Ok(Arc::new(driver))
     }
 }
 
@@ -1494,7 +1465,7 @@ pub async fn suite_run_start(
     };
     let current = Arc::clone(&state.current);
     let root = workspace_root.clone();
-    // ponytail: recording failures never abort a run; a workspace swapped in meanwhile gets no run.
+    // ponytail: recording failures never abort a run; a workspace swapped in meanwhile gets no run; lock workspace swap during active suite runs if mid-run switching causes issues.
     let recorder = blocking(move || {
         with_current(&current, |ws| {
             if ws.canonical_root() == root {
@@ -1585,7 +1556,7 @@ pub async fn suite_run_start(
                 .into_iter()
                 .filter_map(|o| Some((o.test_path, o.role, o.error?.message)))
                 .collect();
-            // ponytail: a failed history write is not shown; the next open marks the run errored.
+            // ponytail: a failed history write is not shown; the next open marks the run errored; emit a non-fatal UI toast if silent missing suite history is reported.
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 let refs: Vec<_> = failures
                     .iter()

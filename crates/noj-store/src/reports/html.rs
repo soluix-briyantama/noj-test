@@ -1,21 +1,7 @@
 //! Self-contained offline HTML5 report generator (zero external assets).
+use super::escape_markup as esc;
 use crate::history::RunDetail;
 use std::fmt::Write as _;
-
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
 
 pub fn render(detail: &RunDetail) -> String {
     let r = &detail.run;

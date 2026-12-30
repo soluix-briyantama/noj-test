@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use crate::ids::TestId;
 use crate::testcase::{ActionKind, Locator, Step, Target, Test};
 
-use super::{slugify_name, ImportReport, UnmappedItem};
+use super::{slugify_name, unquote, ImportReport, UnmappedItem};
 
 /// Documented table of supported Katalon `WebUI.*` keywords (published in `docs/user-guide/import-export.md`).
 pub const KATALON_SUPPORTED_COMMANDS: &[(&str, &str)] = &[
@@ -32,16 +32,6 @@ pub const KATALON_SUPPORTED_COMMANDS: &[(&str, &str)] = &[
     ("switchToFrame", "switchFrame"),
     ("switchToWindowIndex", "switchTab"),
 ];
-
-fn unquote(s: &str) -> String {
-    let t = s.trim();
-    if t.len() >= 2
-        && ((t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')))
-    {
-        return t[1..t.len() - 1].to_owned();
-    }
-    t.to_owned()
-}
 
 fn split_args(raw: &str) -> Vec<String> {
     let mut out = Vec::new();

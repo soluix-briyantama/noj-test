@@ -347,21 +347,12 @@ impl BodyFormat for UrlEncodedBodyFormat {
     }
 }
 
+fn is_form_unreserved(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'*' | b'-' | b'.' | b'_')
+}
+
 fn percent_encode_form_component(input: &str, out: &mut String) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    for b in input.bytes() {
-        match b {
-            b' ' => out.push('+'),
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
-                out.push(b as char);
-            }
-            _ => {
-                out.push('%');
-                out.push(HEX[(b >> 4) as usize] as char);
-                out.push(HEX[(b & 0x0F) as usize] as char);
-            }
-        }
-    }
+    crate::api::percent_encode_bytes_into(input.as_bytes(), is_form_unreserved, true, true, out);
 }
 
 /// RFC 7578 `multipart/form-data` body format (`RequestBodySpec::FormData`).

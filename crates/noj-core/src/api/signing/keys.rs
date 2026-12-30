@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::api::signing::aes_cbc::aes_cbc_decrypt_pkcs7;
 use crate::api::signing::md5::md5;
+use crate::api::signing::transforms::{hex_decode, hex_encode};
 
 /// Binary DER container format of a parsed RSA private key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,11 +51,7 @@ impl ParsedRsaKey {
     /// Returns the lowercase hex SHA-256 fingerprint of the validated DER key bytes.
     pub fn sha256_fingerprint_hex(&self) -> String {
         let d = digest(&SHA256, &self.der);
-        let mut out = String::with_capacity(64);
-        for &b in d.as_ref() {
-            out.push_str(&format!("{b:02x}"));
-        }
-        out
+        hex_encode(d.as_ref(), false)
     }
 }
 
@@ -244,12 +241,8 @@ fn decode_hex_16(hex: &str) -> Result<[u8; 16], KeyParseError> {
     if hex.len() != 32 {
         return Err(KeyParseError::InvalidPem);
     }
-    let mut out = [0u8; 16];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| KeyParseError::InvalidPem)?;
-    }
-    Ok(out)
+    let bytes = hex_decode(hex).map_err(|_| KeyParseError::InvalidPem)?;
+    bytes.try_into().map_err(|_| KeyParseError::InvalidPem)
 }
 
 fn decrypt_traditional_pem(

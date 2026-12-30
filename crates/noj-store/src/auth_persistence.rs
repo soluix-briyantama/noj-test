@@ -1,21 +1,16 @@
 //! Per-request authentication secret persistence via `SecretStore` (#718).
 //! Ensures auth passwords, bearer tokens, and API keys are stored in the OS keyring
-//! using `auth_secret_key` and never written to YAML files.
+//! under the `auth` scope and never written to YAML files.
 
 use std::collections::BTreeMap;
 
 use noj_core::{Secret, SecretStore, WorkspaceId};
 
 use crate::error::StoreError;
-use crate::secrets::auth_secret_key;
 
 const AUTH_SECRET_ENV: &str = "auth";
 
-fn auth_store_slot(
-    workspace_id: &WorkspaceId,
-    request_id: &str,
-    field: &str,
-) -> Result<(&'static str, String), StoreError> {
+fn auth_store_slot(request_id: &str, field: &str) -> Result<(&'static str, String), StoreError> {
     if request_id.trim().is_empty() || request_id.contains('/') {
         return Err(StoreError::InvalidArgument(format!(
             "invalid auth request_id '{request_id}'"
@@ -27,16 +22,10 @@ fn auth_store_slot(
         )));
     }
 
-    let full_key = auth_secret_key(workspace_id, request_id, field);
-    let prefix = format!("noj-test/{workspace_id}/{AUTH_SECRET_ENV}/");
-    let scoped_name = full_key
-        .strip_prefix(&prefix)
-        .unwrap_or(&full_key)
-        .to_owned();
-    Ok((AUTH_SECRET_ENV, scoped_name))
+    Ok((AUTH_SECRET_ENV, format!("{request_id}/{field}")))
 }
 
-/// Persists all auth secret fields for `request_id` into `store` under `auth_secret_key`.
+/// Persists all auth secret fields for `request_id` into `store` under the `auth` scope.
 pub fn save_auth_secrets(
     store: &dyn SecretStore,
     workspace_id: &WorkspaceId,
@@ -44,7 +33,7 @@ pub fn save_auth_secrets(
     secrets: &BTreeMap<String, Secret>,
 ) -> Result<(), StoreError> {
     for (field, secret) in secrets {
-        let (env, name) = auth_store_slot(workspace_id, request_id, field)?;
+        let (env, name) = auth_store_slot(request_id, field)?;
         store.set(workspace_id, env, &name, secret)?;
     }
     Ok(())
@@ -60,7 +49,7 @@ pub fn load_auth_secrets(
 ) -> Result<BTreeMap<String, Secret>, StoreError> {
     let mut loaded = BTreeMap::new();
     for &field in fields {
-        let (env, name) = auth_store_slot(workspace_id, request_id, field)?;
+        let (env, name) = auth_store_slot(request_id, field)?;
         if let Some(secret) = store.get(workspace_id, env, &name)? {
             loaded.insert(field.to_owned(), secret);
         }
@@ -76,7 +65,7 @@ pub fn delete_auth_secrets(
     fields: &[&str],
 ) -> Result<(), StoreError> {
     for &field in fields {
-        let (env, name) = auth_store_slot(workspace_id, request_id, field)?;
+        let (env, name) = auth_store_slot(request_id, field)?;
         store.delete(workspace_id, env, &name)?;
     }
     Ok(())
@@ -96,12 +85,12 @@ mod tests {
     }
 
     #[test]
-    fn auth_store_slot_matches_canonical_auth_secret_key() {
+    fn auth_store_slot_matches_canonical_entry_key() {
         let w = ws("01ARZ3NDEKTSV4RRFFQ69G5FAV");
-        let (env, name) = auth_store_slot(&w, "req-login", "password").unwrap();
+        let (env, name) = auth_store_slot("req-login", "password").unwrap();
         assert_eq!(
             secret_entry_key(&w, env, &name),
-            auth_secret_key(&w, "req-login", "password")
+            format!("noj-test/{w}/auth/req-login/password")
         );
     }
 

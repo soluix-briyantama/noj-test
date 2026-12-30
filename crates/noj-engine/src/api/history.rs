@@ -1,11 +1,7 @@
-//! API history pre-write secret masking, reopen-as-request, and save-to-collection use cases
-//! (#611, #613, #614, #615, #676, #677).
+//! API history pre-write secret masking (#611, #613, #614, #615, #676, #677).
 
-use noj_core::api::schema::{ApiRequestFile, KeyValueRow};
 use noj_core::api::secrets::{SecretRedactor, SecretScanner};
 use noj_core::secrets::SECRET_MASK;
-
-use crate::api::collections::{ApiCollectionRepo, CollectionError};
 
 /// Unmasked request/response exchange captured at send completion.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +67,7 @@ pub fn mask_history_entry(
 ) -> MaskedHistoryRecord {
     let redactor = SecretRedactor::new(&opts.known_secrets);
 
-    let url = mask_text(&input.url, &redactor);
+    let url = scrub_text_with_scanner(&input.url, &redactor);
     let masked_req_headers: Vec<(String, String)> = input
         .request_headers
         .iter()
@@ -79,7 +75,7 @@ pub fn mask_history_entry(
             if is_always_masked_header(k) {
                 (k.clone(), SECRET_MASK.to_owned())
             } else {
-                (k.clone(), mask_text(v, &redactor))
+                (k.clone(), scrub_text_with_scanner(v, &redactor))
             }
         })
         .collect();
@@ -91,12 +87,13 @@ pub fn mask_history_entry(
             if is_always_masked_header(k) {
                 (k.clone(), SECRET_MASK.to_owned())
             } else {
-                (k.clone(), mask_text(v, &redactor))
+                (k.clone(), scrub_text_with_scanner(v, &redactor))
             }
         })
         .collect();
 
-    let raw_request_masked = mask_raw_http_headers(&mask_text(&input.raw_request, &redactor));
+    let raw_request_masked =
+        mask_raw_http_headers(&scrub_text_with_scanner(&input.raw_request, &redactor));
 
     let response_body_masked = if opts.skip_response_bodies {
         None
@@ -104,7 +101,7 @@ pub fn mask_history_entry(
         input
             .response_body
             .as_deref()
-            .map(|body| mask_text(body, &redactor))
+            .map(|body| scrub_text_with_scanner(body, &redactor))
     };
 
     let request_headers_json =
@@ -128,49 +125,11 @@ pub fn mask_history_entry(
     }
 }
 
-/// Reopens a persisted history entry as an editable `ApiRequestFile`.
-pub fn reopen_as_request(
-    entry: &MaskedHistoryRecord,
-    new_id: impl Into<String>,
-    name: Option<&str>,
-) -> ApiRequestFile {
-    let default_name = format!("{} {}", entry.method, entry.url);
-    let mut req = ApiRequestFile::new(
-        new_id,
-        name.unwrap_or(&default_name),
-        &entry.method,
-        &entry.url,
-    );
-    if let Ok(headers) = serde_json::from_str::<Vec<(String, String)>>(&entry.request_headers_json)
-    {
-        req.headers = headers
-            .into_iter()
-            .map(|(k, v)| KeyValueRow::new(k, v))
-            .collect();
-    }
-    req
-}
-
-/// Saves a history entry as a new request inside a collection/folder via `ApiCollectionRepo`.
-pub fn save_history_to_collection(
-    entry: &MaskedHistoryRecord,
-    repo: &dyn ApiCollectionRepo,
-    target_dir_rel: &str,
-    new_id: impl Into<String>,
-    name: &str,
-) -> Result<(ApiRequestFile, String), CollectionError> {
-    let req = reopen_as_request(entry, new_id, Some(name));
-    let saved_path = repo
-        .save_request(target_dir_rel, name, &req)
-        .map_err(CollectionError::Repo)?;
-    Ok((req, saved_path))
-}
-
 fn is_always_masked_header(name: &str) -> bool {
     name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("proxy-authorization")
 }
 
-fn mask_text(input: &str, redactor: &SecretRedactor) -> String {
+pub(crate) fn scrub_text_with_scanner(input: &str, redactor: &SecretRedactor) -> String {
     let after_known = redactor.redact(input).text;
     let findings = SecretScanner.scan_text(&after_known);
     if findings.is_empty() {
@@ -295,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn skip_response_bodies_sets_none_and_reopen_preserves_request() {
+    fn skip_response_bodies_sets_none() {
         let sink = CaptureSink::default();
         let input = HistoryRecordInput {
             id: "h2".into(),
@@ -317,13 +276,5 @@ mod tests {
 
         let recorded = mask_and_record_history(&input, &opts, &sink).unwrap();
         assert!(recorded.response_body_masked.is_none());
-
-        let reopened = reopen_as_request(&recorded, "req-reopen", Some("Health Check"));
-        assert_eq!(reopened.id, "req-reopen");
-        assert_eq!(reopened.name, "Health Check");
-        assert_eq!(reopened.method, "GET");
-        assert_eq!(reopened.url, "https://api.example.com/health");
-        assert_eq!(reopened.headers.len(), 1);
-        assert_eq!(reopened.headers[0].key, "Accept");
     }
 }

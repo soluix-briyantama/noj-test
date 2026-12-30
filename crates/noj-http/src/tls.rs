@@ -13,8 +13,6 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
-use crate::timeline::TlsConnectionInfo;
-
 /// Isolated certificate verifier used strictly when `EngineRequest::verify_tls == false`.
 #[derive(Debug)]
 struct NoVerify;
@@ -118,23 +116,6 @@ pub fn parse_server_name(host: &str) -> Result<ServerName<'static>, HttpTranspor
     ServerName::try_from(host.to_owned()).map_err(|e| {
         HttpTransportError::InvalidUrl(format!("invalid TLS server name '{host}': {e}"))
     })
-}
-
-/// Extracts negotiated TLS metadata from an established client `TlsStream`.
-pub fn extract_connection_info(
-    stream: &TlsStream<TcpStream>,
-    verify_disabled: bool,
-) -> TlsConnectionInfo {
-    let (_, conn) = stream.get_ref();
-    let tls_version = conn.protocol_version().map(|v| format!("{v:?}"));
-    let cipher_suite = conn
-        .negotiated_cipher_suite()
-        .map(|cs| format!("{:?}", cs.suite()));
-    TlsConnectionInfo {
-        tls_version,
-        cipher_suite,
-        verify_disabled,
-    }
 }
 
 /// Returns the ALPN protocol negotiated on an established client `TlsStream`, if any.

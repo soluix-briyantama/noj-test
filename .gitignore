@@ -10,3 +10,5 @@ ui-sbom.json
 # BCAF UAT scenarios stay local: this repo is public
 fixtures/workspaces/bcaf-uat/data/uat.csv
 ui/.vitest/
+.opendesign/
+assets/

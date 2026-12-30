@@ -895,7 +895,7 @@ impl Inner {
     }
 
     /// Hides the video-guard secrets in the current and all later documents of `session`.
-    // ponytail: the new-document scripts live until the browser closes, one per secret change.
+    // ponytail: the new-document scripts live until the browser closes, one per secret change; remove superseded scripts via Page.removeScriptToEvaluateOnNewDocument if long sessions rotate secrets often
     async fn guard_session(&self, b: &Budget, session: &str) -> Result<(), CdpError> {
         let values = lock(&self.video_guard).clone();
         if values.is_empty() {

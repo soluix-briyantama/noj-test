@@ -14,7 +14,6 @@ pub mod naming;
 pub mod network_policy;
 pub mod path_variables;
 pub mod query;
-pub mod query_sync;
 pub mod response;
 pub mod schema;
 pub mod secrets;
@@ -51,7 +50,6 @@ pub use network_policy::{
 };
 pub use path_variables::{extract_path_variables, substitute_path_variables};
 pub use query::{eval_jsonpath_cst, eval_xpath_simple};
-pub use query_sync::{parse_query_params, sync_query_params_to_url};
 pub use response::{sniff_media_kind, ResponseMediaKind, ResponseSummary};
 pub use schema::{
     apply_explicit_order, sort_item_ids, ApiCollectionFile, ApiFolderFile, ApiRequestFile,
@@ -71,6 +69,67 @@ pub use vars::{
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+#[inline]
+pub(crate) fn is_rfc3986_unreserved(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
+}
+
+/// Appends percent-encoded `bytes` to `out` using a caller-supplied unreserved predicate.
+pub(crate) fn percent_encode_bytes_into(
+    bytes: &[u8],
+    is_unreserved: fn(u8) -> bool,
+    uppercase: bool,
+    space_as_plus: bool,
+    out: &mut String,
+) {
+    const UPPER: &[u8; 16] = b"0123456789ABCDEF";
+    const LOWER: &[u8; 16] = b"0123456789abcdef";
+    let hex = if uppercase { UPPER } else { LOWER };
+    out.reserve(bytes.len());
+    for &b in bytes {
+        if is_unreserved(b) {
+            out.push(char::from(b));
+        } else if space_as_plus && b == b' ' {
+            out.push('+');
+        } else {
+            out.push('%');
+            out.push(char::from(hex[usize::from(b >> 4)]));
+            out.push(char::from(hex[usize::from(b & 0x0F)]));
+        }
+    }
+}
+
+/// Percent-encodes `input` per RFC 3986 (leaves `ALPHA / DIGIT / "-" / "." / "_" / "~"` untouched,
+/// encodes all other UTF-8 bytes as uppercase `%XX`).
+pub fn percent_encode_rfc3986(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    percent_encode_bytes_into(
+        input.as_bytes(),
+        is_rfc3986_unreserved,
+        true,
+        false,
+        &mut out,
+    );
+    out
+}
+
+/// Percent-encodes `input` with a custom `is_unreserved` predicate and optional `space_as_plus` (`+`).
+pub fn percent_encode_with(
+    input: &str,
+    is_unreserved: fn(u8) -> bool,
+    space_as_plus: bool,
+) -> String {
+    let mut out = String::with_capacity(input.len());
+    percent_encode_bytes_into(
+        input.as_bytes(),
+        is_unreserved,
+        true,
+        space_as_plus,
+        &mut out,
+    );
+    out
+}
 
 /// Preferred HTTP protocol negotiation mode for an outbound request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

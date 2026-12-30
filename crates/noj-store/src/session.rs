@@ -193,7 +193,7 @@ fn check_rel(root: &WorkspaceRoot, rel: &str) -> Result<(), StoreError> {
     if wp.rel() == MANIFEST_FILE {
         Ok(())
     } else {
-        // ponytail: file_reload and file_keep_edits stay manifest-only; tests use reload_test and keep_test_edits
+        // ponytail: file_reload and file_keep_edits stay manifest-only; extend to arbitrary workspace files if a second non-test YAML editor lands
         Err(StoreError::InvalidArgument("unsupported file".into()))
     }
 }

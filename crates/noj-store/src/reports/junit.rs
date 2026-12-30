@@ -1,22 +1,8 @@
 //! JUnit XML report generator (E07-S05).
+use super::escape_markup as xml_esc;
 use crate::history::{RunDetail, RunTestDetail};
 use std::collections::HashMap;
 use std::fmt::Write as _;
-
-fn xml_esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
 
 pub fn render(detail: &RunDetail) -> String {
     // Only the last attempt of a retried test counts.

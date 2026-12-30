@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::schema::{ExtractionRule, ExtractionSource};
-use crate::time::format_utc_millis;
+use crate::time::{civil_from_days, format_utc_millis};
 
 /// Formats `utc_millis` as an ISO-8601 timestamp with a numeric timezone offset
 /// (e.g. `2026-10-13T10:00:00+07:00`). `offset_minutes` is clamped to `-1439..=1439`.
@@ -19,16 +19,7 @@ pub fn format_offset_millis(utc_millis: i64, offset_minutes: i32) -> String {
         .max(0);
     let days = local_ms / 86_400_000;
     let rem = local_ms % 86_400_000;
-    // civil-from-days (H. Hinnant)
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
+    let (y, m, d) = civil_from_days(days);
     let sign = if clamped < 0 { '-' } else { '+' };
     let abs_min = clamped.unsigned_abs();
     let oh = abs_min / 60;

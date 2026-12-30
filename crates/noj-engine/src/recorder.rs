@@ -498,7 +498,7 @@ impl RecorderService {
                     extra: Default::default(),
                 };
                 // Replay arms the answer in advance, so it goes before the step that opened the dialog.
-                // ponytail: one armed slot, a single step opening two dialogs keeps only the last answer
+                // ponytail: one armed slot, a single step opening two dialogs keeps only the last answer; switch to a FIFO queue of armed answers if a real step opens consecutive dialogs
                 let trigger = self.steps.pop_if(|s| {
                     matches!(
                         s.action,

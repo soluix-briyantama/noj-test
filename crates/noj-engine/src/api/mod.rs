@@ -1,13 +1,10 @@
-//! Composable API send pipeline driven through `noj_http::port::HttpEngine` (E18-S01-T03).
+//! API send pipeline driven through `noj_http::port::HttpEngine` (E18-S01-T03).
 
-pub mod collections;
 pub mod environments;
 pub mod history;
 pub mod pipeline;
-pub mod search;
 pub mod signature;
 pub mod verification;
-pub mod vfe;
 
 use std::sync::Arc;
 
@@ -19,81 +16,6 @@ use noj_core::api::{
 };
 use noj_http::port::{HttpEngine, ResponseChunkSink};
 use tokio_util::sync::CancellationToken;
-
-/// Stage executed before and after an outbound API send in deterministic pipeline order.
-#[async_trait]
-pub trait PipelineStage: Send + Sync {
-    fn name(&self) -> &'static str;
-
-    async fn before_send(&self, req: &mut EngineRequest) -> Result<(), HttpTransportError>;
-
-    async fn after_response(
-        &self,
-        _summary: &EngineExchangeSummary,
-    ) -> Result<(), HttpTransportError> {
-        Ok(())
-    }
-}
-
-/// Pass-through variable resolution stage (filled in Bolt 5).
-#[derive(Debug, Default)]
-pub struct VariablesStage;
-
-#[async_trait]
-impl PipelineStage for VariablesStage {
-    fn name(&self) -> &'static str {
-        "variables"
-    }
-
-    async fn before_send(&self, _req: &mut EngineRequest) -> Result<(), HttpTransportError> {
-        Ok(())
-    }
-}
-
-/// Pass-through authentication stage (filled in Bolt 5).
-#[derive(Debug, Default)]
-pub struct AuthStage;
-
-#[async_trait]
-impl PipelineStage for AuthStage {
-    fn name(&self) -> &'static str {
-        "auth"
-    }
-
-    async fn before_send(&self, _req: &mut EngineRequest) -> Result<(), HttpTransportError> {
-        Ok(())
-    }
-}
-
-/// Pass-through transport pre/post stage (filled in Bolt 3).
-#[derive(Debug, Default)]
-pub struct TransportStage;
-
-#[async_trait]
-impl PipelineStage for TransportStage {
-    fn name(&self) -> &'static str {
-        "transport"
-    }
-
-    async fn before_send(&self, _req: &mut EngineRequest) -> Result<(), HttpTransportError> {
-        Ok(())
-    }
-}
-
-/// Pass-through history recording stage (filled in Bolt 4).
-#[derive(Debug, Default)]
-pub struct HistoryStage;
-
-#[async_trait]
-impl PipelineStage for HistoryStage {
-    fn name(&self) -> &'static str {
-        "history"
-    }
-
-    async fn before_send(&self, _req: &mut EngineRequest) -> Result<(), HttpTransportError> {
-        Ok(())
-    }
-}
 
 /// Streaming lifecycle events emitted during `ApiSendPipeline::execute`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,33 +125,17 @@ impl ResponseChunkSink for EventChunkSink {
     }
 }
 
-/// Composable API send pipeline: `VariablesStage -> AuthStage -> TransportStage -> HistoryStage`.
+/// API send pipeline driven through `HttpEngine`.
 pub struct ApiSendPipeline {
     engine: Arc<dyn HttpEngine>,
-    stages: Vec<Arc<dyn PipelineStage>>,
     redactor: SecretRedactor,
 }
 
 impl ApiSendPipeline {
-    /// Creates a pipeline with the deterministic default stage order.
+    /// Creates a pipeline backed by `engine`.
     pub fn new(engine: Arc<dyn HttpEngine>) -> Self {
         Self {
             engine,
-            stages: vec![
-                Arc::new(VariablesStage),
-                Arc::new(AuthStage),
-                Arc::new(TransportStage),
-                Arc::new(HistoryStage),
-            ],
-            redactor: SecretRedactor::default(),
-        }
-    }
-
-    /// Creates a pipeline with custom stages (used by tests and extensions).
-    pub fn with_stages(engine: Arc<dyn HttpEngine>, stages: Vec<Arc<dyn PipelineStage>>) -> Self {
-        Self {
-            engine,
-            stages,
             redactor: SecretRedactor::default(),
         }
     }
@@ -252,13 +158,7 @@ impl ApiSendPipeline {
         self
     }
 
-    /// Returns stage names in execution order.
-    pub fn stage_names(&self) -> Vec<&'static str> {
-        self.stages.iter().map(|s| s.name()).collect()
-    }
-
-    /// Runs all `before_send` stages, sends through `HttpEngine`, runs `after_response` stages,
-    /// and streams `ApiSendEvent` updates via `on_event`.
+    /// Sends `req` through `HttpEngine` and streams `ApiSendEvent` updates via `on_event`.
     pub async fn execute(
         &self,
         send_id: String,
@@ -293,7 +193,7 @@ impl ApiSendPipeline {
     async fn execute_inner(
         &self,
         send_id: String,
-        mut req: EngineRequest,
+        req: EngineRequest,
         extra_redactor: Option<SecretRedactor>,
         cancel: CancellationToken,
         on_event: Arc<dyn Fn(ApiSendEvent) + Send + Sync>,
@@ -303,17 +203,6 @@ impl ApiSendPipeline {
         if cancel.is_cancelled() {
             on_event(ApiSendEvent::Cancelled);
             return Err(HttpTransportError::Cancelled);
-        }
-
-        for stage in &self.stages {
-            if cancel.is_cancelled() {
-                on_event(ApiSendEvent::Cancelled);
-                return Err(HttpTransportError::Cancelled);
-            }
-            if let Err(err) = stage.before_send(&mut req).await {
-                emit_error(&on_event, &err);
-                return Err(err);
-            }
         }
 
         let sink = Box::new(EventChunkSink {
@@ -328,13 +217,6 @@ impl ApiSendPipeline {
                 return Err(err);
             }
         };
-
-        for stage in &self.stages {
-            if let Err(err) = stage.after_response(&summary).await {
-                emit_error(&on_event, &err);
-                return Err(err);
-            }
-        }
 
         on_event(ApiSendEvent::Finished {
             summary: summary.clone(),
@@ -397,49 +279,8 @@ mod tests {
         }
     }
 
-    struct RecordingStage {
-        name: &'static str,
-        log: Arc<Mutex<Vec<String>>>,
-    }
-
-    #[async_trait]
-    impl PipelineStage for RecordingStage {
-        fn name(&self) -> &'static str {
-            self.name
-        }
-
-        async fn before_send(&self, _req: &mut EngineRequest) -> Result<(), HttpTransportError> {
-            self.log
-                .lock()
-                .unwrap()
-                .push(format!("before:{}", self.name));
-            Ok(())
-        }
-
-        async fn after_response(
-            &self,
-            _summary: &EngineExchangeSummary,
-        ) -> Result<(), HttpTransportError> {
-            self.log
-                .lock()
-                .unwrap()
-                .push(format!("after:{}", self.name));
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn default_pipeline_stage_order_is_deterministic() {
-        let engine = Arc::new(FakeHttpEngine::new());
-        let pipeline = ApiSendPipeline::new(engine);
-        assert_eq!(
-            pipeline.stage_names(),
-            vec!["variables", "auth", "transport", "history"]
-        );
-    }
-
     #[tokio::test]
-    async fn execute_streams_events_and_runs_stages_in_order() {
+    async fn execute_streams_events_in_order() {
         let fake = Arc::new(FakeHttpEngine::new());
         fake.push_response(
             sample_head(),
@@ -449,18 +290,7 @@ mod tests {
             ],
         );
 
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let stages: Vec<Arc<dyn PipelineStage>> = ["variables", "auth", "transport", "history"]
-            .into_iter()
-            .map(|name| {
-                Arc::new(RecordingStage {
-                    name,
-                    log: log.clone(),
-                }) as Arc<dyn PipelineStage>
-            })
-            .collect();
-
-        let pipeline = ApiSendPipeline::with_stages(fake.clone(), stages);
+        let pipeline = ApiSendPipeline::new(fake.clone());
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_cb = events.clone();
 
@@ -478,21 +308,6 @@ mod tests {
 
         assert_eq!(summary.head.status, 200);
         assert_eq!(summary.decoded_body_bytes, 11);
-
-        let recorded_log = log.lock().unwrap().clone();
-        assert_eq!(
-            recorded_log,
-            vec![
-                "before:variables",
-                "before:auth",
-                "before:transport",
-                "before:history",
-                "after:variables",
-                "after:auth",
-                "after:transport",
-                "after:history",
-            ]
-        );
 
         let evs = events.lock().unwrap();
         assert_eq!(evs.len(), 6);

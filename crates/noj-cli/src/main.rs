@@ -12,9 +12,7 @@ use noj_core::{
     callee_paths, match_tag_expression, resolve_locator_order, validate_suite, BrowserKind,
     IssueCode, Profile, RunObserver, DEFAULT_SECRET_ENV,
 };
-use noj_driver::cdp::{CdpDriver, Emulation};
 use noj_driver::detect::{detect, DetectEnv, DetectedBrowser};
-use noj_driver::launch::BrowserProcess;
 use noj_driver::port::BrowserDriver;
 use noj_engine::resource::SysResourceProbe;
 use noj_engine::scheduler::{run_suite, DriverFactory, SuitePorts, SuiteRequest};
@@ -211,29 +209,13 @@ struct CliDriverFactory {
 #[async_trait::async_trait]
 impl DriverFactory for CliDriverFactory {
     async fn create(&self) -> Result<Arc<dyn BrowserDriver>, DriverError> {
-        if matches!(
-            self.browser.kind,
-            BrowserKind::Firefox | BrowserKind::Safari
-        ) {
-            let wd = noj_driver::webdriver::WebDriverDriver::launch(
-                self.browser.kind,
-                &self.profile,
-                self.test_id_attribute.clone(),
-            )
-            .await?;
-            return Ok(Arc::new(wd));
-        }
-        let process = BrowserProcess::launch(&self.browser, &self.profile, &self.env)
-            .await
-            .map_err(|e| DriverError::Protocol(e.to_string()))?;
-        let driver = CdpDriver::connect_launched(
-            process,
+        noj_driver::launch_browser_driver(
+            &self.browser,
+            &self.profile,
+            &self.env,
             self.test_id_attribute.clone(),
-            Emulation::from_profile(&self.profile),
         )
         .await
-        .map_err(|e| DriverError::Protocol(e.to_string()))?;
-        Ok(Arc::new(driver))
     }
 }
 
@@ -740,44 +722,18 @@ async fn cmd_run(matches: &clap::ArgMatches) -> u8 {
             }
         };
 
-        let driver: Arc<dyn BrowserDriver> = match wanted {
-            Some(k @ (BrowserKind::Firefox | BrowserKind::Safari)) => {
-                match noj_driver::webdriver::WebDriverDriver::launch(
-                    k,
-                    &profile,
-                    snap.test_id_attribute.clone(),
-                )
-                .await
-                {
-                    Ok(d) => Arc::new(d),
-                    Err(e) => {
-                        eprintln!("error: WebDriver launch failed: {e}");
-                        return 3;
-                    }
-                }
-            }
-            _ => {
-                let process =
-                    match BrowserProcess::launch(&found_browser, &profile, &detect_env).await {
-                        Ok(p) => p,
-                        Err(e) => {
-                            eprintln!("error: browser launch failed: {e}");
-                            return 3;
-                        }
-                    };
-                match CdpDriver::connect_launched(
-                    process,
-                    snap.test_id_attribute.clone(),
-                    Emulation::from_profile(&profile),
-                )
-                .await
-                {
-                    Ok(d) => Arc::new(d),
-                    Err(e) => {
-                        eprintln!("error: browser connection failed: {e}");
-                        return 3;
-                    }
-                }
+        let driver: Arc<dyn BrowserDriver> = match noj_driver::launch_browser_driver(
+            &found_browser,
+            &profile,
+            &detect_env,
+            snap.test_id_attribute.clone(),
+        )
+        .await
+        {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("error: browser launch failed: {e}");
+                return 3;
             }
         };
 

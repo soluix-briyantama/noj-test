@@ -6,19 +6,9 @@ use serde_json::{json, Map, Value};
 use crate::testcase::{ActionKind, Locator, Step, Target, Test};
 
 use super::{
-    is_secret_like_name, make_placeholder_id, slugify_name, warn_unrunnable, ImportReport,
+    is_secret_like_name, make_placeholder_id, slugify_name, unquote, warn_unrunnable, ImportReport,
     UnmappedItem,
 };
-
-fn unquote(s: &str) -> String {
-    let t = s.trim();
-    if t.len() >= 2
-        && ((t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')))
-    {
-        return t[1..t.len() - 1].to_owned();
-    }
-    t.to_owned()
-}
 
 fn split_args(raw: &str) -> Vec<String> {
     let mut out = Vec::new();

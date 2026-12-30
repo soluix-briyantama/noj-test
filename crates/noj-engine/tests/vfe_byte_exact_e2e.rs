@@ -7,12 +7,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use noj_core::api::json_cst::{CstPatchOp, CstPathSegment, CstValueInput};
+use noj_core::api::json_cst::{apply_cst_patch, CstPatchOp, CstPathSegment, CstValueInput};
 use noj_core::api::{
     ApiRequestFile, ApiVarScope, AuthConfig, EngineResponseHead, RequestBodySpec, WireCapture,
 };
 use noj_engine::api::pipeline::{execute_prepared_send, prepare_send_at, FullSendInput};
-use noj_engine::api::vfe::patch_json_for_vfe;
 use noj_engine::api::ApiSendPipeline;
 use noj_http::fake::FakeHttpEngine;
 use tokio_util::sync::CancellationToken;
@@ -89,7 +88,7 @@ async fn unedited_json_body_substitutes_unquoted_placeholder_byte_for_byte() {
 
 #[tokio::test]
 async fn vfe_patched_json_body_preserves_all_surrounding_bytes_and_substitutes_placeholder() {
-    let outcome = patch_json_for_vfe(
+    let outcome = apply_cst_patch(
         GOLDEN_JSON_BODY,
         &CstPatchOp::SetValue {
             path: vec![CstPathSegment::ObjectEntry {

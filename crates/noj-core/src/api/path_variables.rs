@@ -99,19 +99,14 @@ fn parse_path_var_segment(segment: &str) -> Option<&str> {
 }
 
 /// Encodes `input` for safe inclusion in an RFC 3986 path segment.
-/// Leaves RFC 3986 unreserved characters (`ALPHA / DIGIT / "-" / "." / "_" / "~"`)
-/// untouched and percent-encodes all other UTF-8 bytes with uppercase hex.
 fn percent_encode_path_segment(input: &str, out: &mut String) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    for b in input.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 0x0F) as usize] as char);
-        }
-    }
+    crate::api::percent_encode_bytes_into(
+        input.as_bytes(),
+        crate::api::is_rfc3986_unreserved,
+        true,
+        false,
+        out,
+    );
 }
 
 #[cfg(test)]

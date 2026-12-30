@@ -7,7 +7,7 @@ use noj_core::api::naming::safe_filename;
 use noj_core::api::signing::{
     SignatureAlgorithm, SignatureAttachment, SignatureProfileFile, SIGNATURE_PROFILE_SCHEMA_VERSION,
 };
-use noj_core::FileSystem;
+use noj_core::{DirEntryInfo, FileSystem};
 use serde::{Deserialize, Serialize};
 
 use crate::api_workspace::{
@@ -377,21 +377,8 @@ fn scan_dir_for_profile_refs(
     Ok(())
 }
 
-struct SortedEntry {
-    name: String,
-    is_dir: bool,
-}
-
-fn read_dir_sorted(fs: &dyn FileSystem, dir: &Path) -> Result<Vec<SortedEntry>, StoreError> {
-    let mut entries: Vec<SortedEntry> = fs
-        .read_dir(dir)
-        .map_err(|e| StoreError::io(dir, e))?
-        .into_iter()
-        .map(|e| SortedEntry {
-            name: e.name,
-            is_dir: e.is_dir,
-        })
-        .collect();
+fn read_dir_sorted(fs: &dyn FileSystem, dir: &Path) -> Result<Vec<DirEntryInfo>, StoreError> {
+    let mut entries = fs.read_dir(dir).map_err(|e| StoreError::io(dir, e))?;
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(entries)
 }

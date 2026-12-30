@@ -282,7 +282,7 @@ struct Worker {
     active: bool,
     finished: bool,
     /// A write failed; later events are dropped.
-    // ponytail: a failed history write is not surfaced to the UI; the run row stays as far as written and the next open marks a still-`running` row errored.
+    // ponytail: failed history write is not surfaced to the UI (next open marks running row errored); emit a non-fatal toast event if users report silent missing history
     broken: bool,
 }
 
