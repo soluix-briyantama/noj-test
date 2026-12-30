@@ -10,7 +10,48 @@ env:
   RELEASES_REPO: Briyantama/noj-test-releases
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Tag matches crate version
+        run: |
+          VERSION=$(node -e "const s=require('node:fs').readFileSync('Cargo.toml','utf8');const m=s.match(/\[workspace\.package\][\s\S]*?^version\s*=\s*\"([^\"]+)\"/m);if(!m)process.exit(1);console.log(m[1])")
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match noj-test version v$VERSION"
+            exit 1
+          fi
+        shell: bash
+      - name: Validate release skill
+        run: node scripts/check-release-skill.mjs
+        shell: bash
+      - name: Network surface
+        run: node scripts/check-network-surface.mjs
+        shell: bash
+      - name: UI install + build
+        run: npm ci && npm run build
+        working-directory: ui
+      - name: SBOM (ui)
+        run: npx --yes @cyclonedx/cyclonedx-npm --output-file ui-sbom.json
+        working-directory: ui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist
+          path: ui/dist
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-sbom
+          path: ui/ui-sbom.json
+          retention-days: 1
+
   windows:
+    needs: [prepare]
     runs-on: windows-latest
     env:
       WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
@@ -20,26 +61,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          key: release-windows
           save-always: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: Tag matches crate version
-        run: |
-          VERSION=$(cargo metadata --no-deps --format-version 1 | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const p=JSON.parse(d).packages.find(p=>p.name==='noj-test');console.log(p.version)})")
-          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME does not match noj-test version v$VERSION"
-            exit 1
-          fi
-        shell: bash
-      - name: UI install + build
-        run: npm ci && npm run build
-        working-directory: ui
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: ui/dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-sbom
+          path: ui
       - name: Install tauri CLI (prebuilt)
         run: npm install -g @tauri-apps/cli@^2
         shell: bash
@@ -57,9 +93,6 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        shell: bash
-      - name: Validate release skill
-        run: node scripts/check-release-skill.mjs
         shell: bash
       - name: Portable zip
         run: |
@@ -100,20 +133,12 @@ jobs:
           # ponytail: the exe inside the installer stays unsigned (NSIS packs before this step);
           # move signing to bundle.windows.signCommand in tauri.conf.json when a cert exists.
         shell: bash
-      - name: Network surface
-        run: node scripts/check-network-surface.mjs
-        shell: bash
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-binstall
+          tool: cargo-cyclonedx
       - name: SBOM (rust)
-        run: |
-          cargo binstall --no-confirm --locked cargo-cyclonedx
-          cargo cyclonedx --format json
+        run: cargo cyclonedx --format json
         shell: bash
-      - name: SBOM (ui)
-        run: npx --yes @cyclonedx/cyclonedx-npm --output-file ui-sbom.json
-        working-directory: ui
       - name: Generate latest.json
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
@@ -192,7 +217,11 @@ jobs:
         shell: bash
 
   macos:
+    needs: [prepare]
     runs-on: macos-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -200,15 +229,15 @@ jobs:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
         with:
+          key: release-macos
           save-always: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: UI install + build
-        run: npm ci && npm run build
-        working-directory: ui
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: ui/dist
       - name: Install tauri CLI (prebuilt)
         run: npm install -g @tauri-apps/cli@^2
         shell: bash
@@ -233,7 +262,11 @@ jobs:
           path: Nodra-NOJ-Test_*_aarch64.dmg
 
   linux:
+    needs: [prepare]
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -241,17 +274,17 @@ jobs:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
         with:
+          key: release-linux
           save-always: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - name: System dependencies
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf
-      - name: UI install + build
-        run: npm ci && npm run build
-        working-directory: ui
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: ui/dist
       - name: Install tauri CLI (prebuilt)
         run: npm install -g @tauri-apps/cli@^2
         shell: bash

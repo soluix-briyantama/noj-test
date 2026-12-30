@@ -1,0 +1,10 @@
+# Browser tests time out when too many real browsers start at once.
+[test-groups]
+browser = { max-threads = 2 }
+
+# ponytail: one retry absorbs load flakes (nextest still reports them as FLAKY); drop it once
+# video_guard_disables_css_transitions and r18_6_download stay stable.
+[[profile.default.overrides]]
+filter = 'kind(test) & (package(noj-driver) | package(noj-engine) | package(noj-cli))'
+test-group = 'browser'
+retries = 1

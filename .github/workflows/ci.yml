@@ -2,37 +2,97 @@ name: ci
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.opendesign/**'
+      - 'assets/**'
+      - '.archify/**'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.opendesign/**'
+      - 'assets/**'
+      - '.archify/**'
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  fast:
+  ui-and-guards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: UI install, build, and gates
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+          npm run lint
+          npm run check
+          npm test
+          npm audit --audit-level=high
+      - name: Rust formatting
+        run: cargo fmt --all --check
+      - name: Repository guard scripts
+        run: |
+          node scripts/check-ipc-manifest.mjs
+          node scripts/check-network-surface.mjs
+          node scripts/check-heal-deps.mjs
+          node scripts/check-crate-graph.mjs
+          node scripts/check-release-skill.mjs
+          node scripts/check-i18n-parity.mjs
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny
+        run: cargo deny check
+
+  rust-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
-          components: rustfmt, clippy
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          key: rust-debug-windows
           save-always: true
+          cache-on-failure: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - name: UI install
-        run: npm ci
-        working-directory: ui
       - name: UI build (needed by tauri generate_context)
-        run: npm run build
         working-directory: ui
-      - run: cargo fmt --all --check
+        run: npm ci && npm run build
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo nextest run --workspace --locked --no-fail-fast
+      - run: cargo test --workspace --doc --locked
       - name: Generated IPC types are current
         run: |
           if [ -n "$(git status --porcelain -- ui/src/lib/ipc/generated)" ]; then
@@ -41,40 +101,40 @@ jobs:
             exit 1
           fi
         shell: bash
-      - name: IPC manifest
-        run: node scripts/check-ipc-manifest.mjs
-      - name: Network surface
-        run: node scripts/check-network-surface.mjs
-      - name: Heal local-only policy
-        run: node scripts/check-heal-deps.mjs
+
+  release-and-sbom:
+    runs-on: windows-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-release-windows
+          save-always: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: UI build (needed by tauri generate_context)
+        working-directory: ui
+        run: npm ci && npm run build
+      - run: cargo build --workspace --release --locked
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-binstall
-      - name: cargo deny
-        run: |
-          cargo binstall --no-confirm --locked cargo-deny
-          cargo deny check
-        shell: bash
-      - name: Crate graph
-        run: node scripts/check-crate-graph.mjs
-      - name: Release skill
-        run: node scripts/check-release-skill.mjs
-      - name: UI gates
-        working-directory: ui
-        run: |
-          npm run lint
-          npm run check
-          npm test
-          npm audit --audit-level=high
-      - run: cargo build --workspace --release --locked
+          tool: cargo-cyclonedx
       - name: SBOM (rust)
-        run: |
-          cargo binstall --no-confirm --locked cargo-cyclonedx
-          cargo cyclonedx --format json
+        run: cargo cyclonedx --format json
         shell: bash
       - name: SBOM (ui)
-        run: npx --yes @cyclonedx/cyclonedx-npm --output-file ui-sbom.json
         working-directory: ui
+        run: npx --yes @cyclonedx/cyclonedx-npm --output-file ui-sbom.json
       - uses: actions/upload-artifact@v4
         with:
           name: sbom
